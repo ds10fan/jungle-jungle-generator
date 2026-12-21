@@ -2037,6 +2037,7 @@ function scheduleStep(n,t0){
     cur.fx = false; cur.voice = false;
     const J = g.junc || (g.junc = {land:null, rot:0}), secEnd = SA.end!==undefined ? SA.end : sb===S.secBars-1, own = t0>=g.hold;
     let fillKind = -1, closing = '';
+    if(J.stay && bar>J.stay.bar && bar<=J.stay.until && !rad && !ending && !/^[IOE]/.test(sec) && enabled.voice){ samplePhrase(g,S,t0+J.stay.from*d,J.stay.a,d,J.stay.pan,t0+bd); cur.voice = true; note.push('the sample from the gap again'); }
     if(J.land && bar>0){
       const L = J.land; J.land = null; cur.fx = true;
       if(L.thump || sb===0){ impact(g,t0,r()); note.push('thump'); }
@@ -2061,6 +2062,7 @@ function scheduleStep(n,t0){
         if(wantVoice || r4<.3){
           const a = S.voice[(r4*S.voice.length)|0], vp = (r5-.5)*1.2, said = samplePhrase(g,S,t0+from*d,a,d,vp,t0+bd), o = S.voice.filter(x => x.who!==a.who);
           if(o.length && r3>.65) samplePhrase(g,S,Math.max(t0+bd+2*d,said+.15),{...o[(r5*o.length)|0], free:true},d,-vp);   // a second slice answers once the first has finished
+          J.stay = {a, from, pan:vp, bar, until:bar+3};   // and it stays: it comes back at the same place in each of the next three bars
           cur.voice = true; note.push('the band drops to the bar line, a sample in the gap');   // the sample in the gap is cut off where the band comes back
         } else { swoosh(g,t0+from*d,(16-from)*d,'reverse',pan,r5); cur.fx = true; note.push('the band drops to the bar line under a reverse swell'); }
         J.land = {thump:true, rot:true};
