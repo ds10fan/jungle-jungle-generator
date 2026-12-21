@@ -1434,7 +1434,7 @@ async function loadBuiltin(){
   const grab = async url => { const r = await fetch(url); if(!r.ok) throw 0; return ctx.decodeAudioData(await r.arrayBuffer()); };
   const brkP = Promise.all(BRK.map(async ([url,name,bpm0,bars,a0,lvl,T,kinds]) => { try { const buf = await grab(url), d = buf.getChannelData(0); let pk = 0, at = 0;
     for(let i=0;i<d.length;i++){ const v = Math.abs(d[i]); if(v>pk) pk = v; } while(at<d.length && Math.abs(d[at])<pk*.03) at++;
-    return {buf, off:at/buf.sampleRate-a0, name, bpm:bpm0, bars, lvl, T, kinds}; } catch(_){ return null; } }));   // off: how far this browser's decoder has shifted the sound
+    return {buf, off:at/buf.sampleRate-a0, name, bpm:bpm0, bars, lvl, T, kinds, S:sliceStarts(buf,T,at/buf.sampleRate-a0)}; } catch(_){ return null; } }));   // off: how far this browser's decoder has shifted the sound
   let line = Promise.resolve(); const turn = fn => (line = line.then(() => new Promise(r => setTimeout(r,0))).then(fn));   // one recording is analysed per task, so the scheduler's timer gets its turn in between
   const got = await Promise.all(BUILTIN.map(async ([url,name,vox]) => { try { const raw = await grab(url); return await turn(() => { const buf = shrink(raw); return {name, buf, segs:slices(buf), vox:!!vox}; }); } catch(_){ return null; } }));
   bank = got.filter(Boolean); bankState = 'ready'; paintBank(); drawPool();
@@ -1754,22 +1754,46 @@ function tom(g,S,t,i){
 /* one slot of a sampled break: a slice of the recording, played at the speed that fits the slot, cut off at the slot's end so that rests stay rests.
    A slice may be re-struck several times within its span (a roll), pitched, or played backwards; each new slice cuts off the one before */
 let brk = [];
+/* where each slice really starts. The table's times lie on the break's own sixteenths, but a drummer's hit is often a little after its sixteenth (up to 50 ms in these
+   recordings), or has begun just before it. A slice put on a straight grid then sounds late, or the slice before it ends with the start of this hit. Level here is the
+   loudest sample of each half millisecond, and "loud" three tenths of the loudest in the first part of the slice. If it is quiet at the table's time, the start moves
+   forward to where it first gets loud. If it is loud there already, the start moves back, by 20 ms at most, to where that hit rose out of quiet; in a sound that only
+   rings on, with no quiet before it, the table's time stays */
+function sliceStarts(buf,T,off){
+  const x = buf.getChannelData(0), sr = buf.sampleRate, w = Math.max(1,Math.round(sr/2000)), out = [];
+  const lv = j => { let m = 0; for(let e = Math.min(x.length,j+w), i = Math.max(0,j);i<e;i++){ const v = Math.abs(x[i]); if(v>m) m = v; } return m; };
+  for(let i=0;i<T.length;i++){
+    const a = T[i]+off, nx = i+1<T.length ? T[i+1]+off : buf.duration, ja = Math.round(a*sr), span = Math.round(Math.min(.06,(nx-a)*.4)*sr);
+    let pk = 0; for(let j=ja;j<ja+span;j+=w) pk = Math.max(pk,lv(j));
+    let j = ja;
+    if(Math.max(lv(ja),lv(ja+w),lv(ja+2*w),lv(ja+3*w))<pk*.3){ while(j<ja+span && lv(j)<pk*.3) j += w; while(j>ja && lv(j-w)>=pk*.1) j -= w; }   // quiet here: forward to the hit, then back to its foot
+    else { let k = ja, lim = ja-Math.round(.02*sr); while(k>lim && lv(k-w)>=pk*.1) k -= w; if(k>lim) j = k; }                               // loud here: back to its foot, if it has one
+    out.push(Math.max(0,j/sr)); }
+  // then the owner's rule: a slice that still ends on a spike (the last 8 ms over twice as loud as the 12 ms before them, and no small thing in the slice) is wrongly
+  // cut. The spike belongs to the next slice, whose start moves back to the spike's foot, by 25 ms at most
+  const pkIn = (p,q) => { let m = 0; for(let j=Math.max(0,Math.round(p*sr)), e = Math.min(x.length,Math.round(q*sr));j<e;j++){ const v = Math.abs(x[j]); if(v>m) m = v; } return m; };
+  for(let i=0;i+1<out.length;i++){
+    const e = out[i+1]-.003, last = pkIn(e-.008,e); if(!(last>pkIn(out[i],e)*.4 && last>pkIn(e-.02,e-.008)*2)) continue;
+    let j = Math.round((e-.008)*sr); while(j<e*sr && lv(j)<last*.5) j += w; const lim = Math.max(Math.round(out[i]*sr)+w,j-Math.round(.025*sr)); while(j>lim && lv(j-w)>=last*.2) j -= w;
+    out[i+1] = j/sr; }
+  return out;
+}
 function brkHit(g,B,ev,t,slot,rate,held){
-  const n = ev.r || 1, span = slot*(ev.span || 1), sub = span/n, i0 = ev.s%B.T.length, a = B.T[i0]+B.off, own = (i0+1<B.T.length ? B.T[i0+1] : B.buf.duration-B.off)-B.T[i0];
+  const n = ev.r || 1, span = slot*(ev.span || 1), sub = span/n, i0 = ev.s%B.T.length, a = B.S[i0], own = Math.max(.02,(i0+1<B.T.length ? B.S[i0+1]-.003 : B.buf.duration)-a), lead = ev.rev ? 0 : .002;   // (a slice ends just before the next hit; it starts 2 ms early, under the fade-in, so that the hit itself is whole and on time)
   if((ev.rev || held) && !B.rev){ const src = B.buf, r = ctx.createBuffer(1,src.length,src.sampleRate), d = src.getChannelData(0), o = r.getChannelData(0); for(let i=0;i<d.length;i++) o[i] = d[d.length-1-i]; B.rev = r; }
   for(let k=0;k<n;k++){
-    const s = ctx.createBufferSource(), e = ctx.createGain(), tt = t+k*sub, pr = clamp(rate*Math.pow(2,((ev.p || 0)+(ev.pr || 0)*k)/12),.4,3.2), len = Math.min(sub*pr,own*(ev.span || 1)+.02), v = (ev.v || 1)*B.lvl*BRKLVL*(n>1 ? .75+.25*k/(n-1) : 1);
+    const s = ctx.createBufferSource(), e = ctx.createGain(), tt = t+k*sub, pr = clamp(rate*Math.pow(2,((ev.p || 0)+(ev.pr || 0)*k)/12),.4,3.2), len = Math.min(sub*pr,own*(ev.span || 1)), v = (ev.v || 1)*B.lvl*BRKLVL*(n>1 ? .75+.25*k/(n-1) : 1);
     s.buffer = ev.rev ? B.rev : B.buf; s.playbackRate.value = pr;
     // a break held at its slowest speed on a slower tape: the slice ends before its slot does, and a row of such holes sounds like a machine that cannot keep up.
     // The hole is filled with the end of the slice played backwards and dying away (what a slicer's "stretch" does)
     const end = tt+len/pr, hole = held && !ev.rev ? Math.min(tt+sub-end,len/pr*.8) : 0, fill = hole>.006;
-    e.gain.setValueAtTime(0,tt); e.gain.linearRampToValueAtTime(v,tt+.002);
+    e.gain.setValueAtTime(0,tt-lead); e.gain.linearRampToValueAtTime(v,tt-lead+.002);
     if(fill){ e.gain.setValueAtTime(v,end-.004); e.gain.linearRampToValueAtTime(v*.7,end); e.gain.setTargetAtTime(v*.12,end,hole*.45); e.gain.setValueAtTime(v*.12+v*.58*Math.exp(-(hole-.004)/(hole*.45)),end+hole-.004); e.gain.linearRampToValueAtTime(0,end+hole);
       const b = ctx.createBufferSource(); b.buffer = B.rev; b.playbackRate.value = pr; b.connect(e); b.start(end,Math.max(0,B.buf.duration-a-len),hole*pr+.02); }
     else { e.gain.setValueAtTime(v,tt+Math.max(.004,len/pr-.004)); e.gain.linearRampToValueAtTime(0,tt+len/pr); }
     if(g.brkE){ g.brkE.gain.cancelScheduledValues(tt); g.brkE.gain.setTargetAtTime(0,tt,.002); }
     g.brkE = e;
-    s.connect(e); e.connect(g.drumIn); s.start(tt,Math.max(0,ev.rev ? B.buf.duration-a-len : a),len+.02);
+    s.connect(e); e.connect(g.drumIn); s.start(tt-lead,Math.max(0,ev.rev ? B.buf.duration-a-len : a-lead*pr),len+.02+lead*pr);
   }
 }
 const BRKLVL = .75;   // set so that a sampled break sits about level with the synthesised drums
