@@ -15,7 +15,7 @@ Open http://localhost:8000/ and press Play. The page must be served over HTTP be
 | Path | What |
 |---|---|
 | `index.html` | the whole page: markup, styles and script |
-| `samples/` | 213 MP3 files: recordings, instrument notes, recorded chords, nine drum breaks |
+| `samples/` | 339 MP3 files: recordings, instrument notes, recorded chords, nine drum breaks |
 | `docs/drum-break-analysis.md` | how the drum breaks were analysed |
 | `docs/sample-preparation.md` | how to sort and measure other samples |
 | `tools/` | checks (`sh tools/check.sh`), the analysis scripts, and browser test scripts from the original session |

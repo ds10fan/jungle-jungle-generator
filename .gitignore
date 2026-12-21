@@ -1,2 +1,5 @@
 tools/page.js
 tools/node_modules/
+samples/*.zip
+samples/*.wav
+samples/ubrk-*.mp3
