@@ -1,6 +1,6 @@
 # jungle-jungle-generator
 
-A generative jungle and tape-music player for the browser (the page itself is titled Daylight Reels). New tapes are jungle unless "include downtempo" is ticked. Every four-character tape code is a different piece, and the same code always plays the same piece.
+A generative jungle and tape-music player for the browser. New tapes are jungle unless "include downtempo" is ticked. Every four-character tape code is a different piece, and the same code always plays the same piece.
 
 ## Run
 

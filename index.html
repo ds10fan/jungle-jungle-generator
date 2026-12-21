@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Daylight Reels</title>
-<meta name="claude:search" content="Daylight Reels is a generative music player that composes endless hazy tape music live in the browser from a four-letter tape code, mixing synthesised layers with sampled chords, bass, effects and voices. It shows how each piece is made: the scale, the chords, the section order, a plan of which layers play in the coming bars, and a running log of mutes, sweeps and section changes. You can change how each layer plays in any four bars of the plan, mute a layer or hear it alone, set tempo, tape wobble, hiss, brightness, echo and reverb, jump between sections, fire sound events, and work with a pool of sixteen samples: play any of them in key, have more of one, hear one alone, or make one an instrument that plays the tune in turn with the lead. A and B each have a planned sample of their own, and some tapes have a B into A section, where A's parts come into B one after another. On the tape in hand each part has two buttons: one writes what it plays again (a new melody, rhythm, bass line, drum patterns), one gives it another sound (instrument, recordings, kit or break). Also: ambient generator, lo-fi synth, generative harmony, Web Audio toy.">
+<title>Jungle Jungle Generator</title>
+<meta name="claude:search" content="Jungle Jungle Generator is a generative music player that composes jungle and hazy tape music live in the browser from a four-letter tape code, mixing synthesised layers with sampled chords, bass, effects and voices. It shows how each piece is made: the scale, the chords, the section order, a plan of which layers play in the coming bars, and a running log of mutes, sweeps and section changes. You can change how each layer plays in any four bars of the plan, mute a layer or hear it alone, set tempo, tape wobble, hiss, brightness, echo and reverb, jump between sections, fire sound events, and work with a pool of sixteen samples: play any of them in key, have more of one, hear one alone, or make one an instrument that plays the tune in turn with the lead. A and B each have a planned sample of their own, and some tapes have a B into A section, where A's parts come into B one after another. On the tape in hand each part has two buttons: one writes what it plays again (a new melody, rhythm, bass line, drum patterns), one gives it another sound (instrument, recordings, kit or break). Also: ambient generator, lo-fi synth, generative harmony, Web Audio toy.">
 <style>
 /* A plain working page: one column of labelled panels on a quiet background, system type, ordinary buttons, sliders and tick boxes. */
 :root{
@@ -2373,7 +2373,7 @@ function keepAlive(on){
       hush = new Audio(URL.createObjectURL(new Blob([b],{type:'audio/wav'}))); hush.loop = true; }
     if(on){ if(navigator.audioSession) navigator.audioSession.type = 'playback'; const p = hush.play(); if(p && p.catch) p.catch(() => {}); } else hush.pause();
     const ms = navigator.mediaSession; if(!ms) return;
-    if(on && window.MediaMetadata) ms.metadata = new MediaMetadata({title:'Daylight Reels'});
+    if(on && window.MediaMetadata) ms.metadata = new MediaMetadata({title:'Jungle Jungle Generator'});
     ms.playbackState = on ? 'playing' : 'paused';
     if(!ms.wired){ ms.wired = true; for(const [a,fn] of [['play',() => play()],['pause',() => stop()],['stop',() => stop()]]) try { ms.setActionHandler(a,fn); } catch(_){} }
   } catch(_){}
