@@ -172,8 +172,8 @@ strong{font-weight:700}
       <p class="hint">Each column is four bars. A square says how a layer plays there: · not at all, ▪ lightly, ■ normally, ◆ busily. Click a square to move it on to the next of the four; squares you have changed are outlined. Click a bar number or a section to go there at the next bar line. Click a layer's name to mute it; click it twice quickly to hear it alone, and twice again to bring the others back.</p>
       <p class="hint">Drums have a light, a normal and a busy pattern. The bass plays downbeats only, its line, or its line with octave notes in between. For the others, lightly and normally are a background part (long notes of the tune, held chords, bells at half rate), lightly being quieter, and busily is the full part; the tape's own plan gives the full part to one layer at a time. Swooshes, drops, fills and samples are decided bar by bar and show up in the log.</p>
       <h3>Log</h3>
-      <ol id="log" aria-live="off"></ol>
       <p class="hint" id="smpLine"></p>
+      <ol id="log" aria-live="off"></ol>
     </section>
 
     <div class="stack">
@@ -1725,12 +1725,14 @@ function defaultFeat(S){
 const featOn = (S,bar) => { const n = S.intro+S.endBars+S.outro; return bar<n*.25 || bar>=n*.75; };
 const sliceAt = sg => Math.floor(sg.a/60)+':'+String(Math.floor(sg.a%60)).padStart(2,'0');
 let lastSmp = null;   // the sample last heard
-function paintFeat(){   // under the log: the sample last heard, with two things to do with it
+function paintFeat(){   // above the log, where it does not move as the log grows: the sample last heard, with two things to do with it. The buttons come first, so the names after them do not push them about
   const box = $('smpLine'), btn = (text,fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = text; b.addEventListener('click', fn); box.appendChild(b); box.append(' '); };
-  box.textContent = featured ? 'Featured by you, all through this tape: '+featured.clip.name+' at '+sliceAt(featured.sg)+'. ' : '';
+  box.textContent = '';
+  if(lastSmp){ const q = lastSmp; if(!(featured && featured.sg===q.sg)) btn('More of it',() => { featured = null; setFeatured(q); }); btn('Play it alone',() => sampleAlone(q)); }
   if(featured) btn('Stop featuring it',() => setFeatured(null));
-  if(lastSmp){ const q = lastSmp; box.append('Last sample heard: '+q.clip.name+' at '+sliceAt(q.sg)+'. '); if(!(featured && featured.sg===q.sg)) btn('More of it',() => { featured = null; setFeatured(q); }); btn('Play it alone',() => sampleAlone(q)); }
-  else if(!featured) box.append('When a sample plays, it is named here, and you can ask for more of it or hear it alone.');
+  if(lastSmp) box.append('Last sample heard: '+lastSmp.clip.name+' at '+sliceAt(lastSmp.sg)+'. ');
+  if(featured) box.append('Featured by you, all through this tape: '+featured.clip.name+' at '+sliceAt(featured.sg)+'.');
+  if(!lastSmp && !featured) box.append('When a sample plays, it is named here, and you can ask for more of it or hear it alone.');
 }
 /* a sample alone, and big: at the next bar line the band stops for one or two bars and the slice plays whole, loud, in the middle, with extra reverb;
    if it is over well before the band comes back, it sounds once more an octave lower */
