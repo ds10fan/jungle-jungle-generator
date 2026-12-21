@@ -1935,7 +1935,11 @@ function scheduleStep(n,t0){
     if(sec==='BA' && sb%(S.secBars/4)===0) note.push(['B into A: B once more, and A\'s parts come in one after another','A\'s drums come in','A\'s bass rhythm comes in','A\'s chord rhythm, bell pace and sample come in'][mixA]);
     cur = st.cur; focus = st.focus; LV = st.lv; g.inB = isB;
     if(!ending) for(const k of MUSIC){ const v = enabled[k] ? (LV[k]===1 && k!=='drum' && k!=='bass' ? .6 : 1) : 0; if(g.lg[k]!==v){ g.layers[k].gain.setTargetAtTime(v,t0,.03); g.lg[k] = v; } }   // a layer playing lightly is also quieter
-    const rad = X==='radio', r = fxRng, pan = (r()<.5?-1:1)*(.4+r()*.5), bd = 16*d;
+    // what is thrown in at a bar (the sample in a gap and how it is played, the fill, the swell, where it sits) is drawn from the place, not from a running stream:
+    // the same bar of the same section does the same thing each time it comes round, and when the tape is played from there again. Muting or unmuting a layer deals afresh
+    let place = 0; for(const c of sec+':'+X) place = (Math.imul(place,31)+c.charCodeAt(0))|0;
+    const mutes = LAYERS.reduce((a,[k],i) => a|(enabled[k] ? 0 : 1<<i),0);
+    const rad = X==='radio', r = mulberry32(((seed ^ 0x51ed27a3)+Math.imul(place*64+sb+1,0x9e3779b1)+Math.imul(mutes,0x85ebca6b))>>>0), pan = (r()<.5?-1:1)*(.4+r()*.5), bd = 16*d;
     // junctions. Changes come together, so that each masks the others. The bar before a change is prepared in one of four ways: the band drops out with a sample or a
     // swell in the gap, a drum fill under a riser, a filter closing under a reverse swell, or a stutter with the band gated. The downbeat then lands with a thump or a
     // falling swoosh as layers, section and patterns change. Where the plan changes nothing by itself, the patterns (drums, bells, acid, wobble) move on instead.
