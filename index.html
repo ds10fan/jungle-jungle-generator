@@ -1786,7 +1786,8 @@ function paintBank(note){ const msg = note || (['idle','loading','ready'].includ
 function samplePhrase(g,S,t,v,d,pan,stopAt){   // stopAt: the moment it is cut off, however much of it is left
   if(!smpPool.length) return t;
   let {clip, sg} = smpPool[Math.min(smpPool.length-1,(v.clip*smpPool.length)|0)];
-  if(featNow && !v.free){ clip = featNow.clip; sg = featNow.sg; }   // while a sample is featured it takes the place of the tape's other choices
+  if(v.fix){ clip = v.fix.clip; sg = v.fix.sg; }   // a sample that comes back is the one that was heard
+  else if(featNow && !v.free){ clip = featNow.clip; sg = featNow.sg; }   // while a sample is featured it takes the place of the tape's other choices
   const sp = S.speakers[v.who];
   const base = (sg.midi ? 1 : .4+.6*sp.pace)*(sp.whisper ? .5 : 1), key = sg.tune ? inKey(sg.tune+12*Math.log2(base),keyNow || S.scale) : 0, rate = base*Math.pow(2,key/12)*tuneMul, len = Math.min(sg.b-sg.a,3.4*rate), dur = len/rate, lvl = clamp(.1/sg.rms,.3,6);
   if(dur<.15) return t;
@@ -2286,7 +2287,7 @@ function scheduleStep(n,t0){
         if(wantVoice || r4<.3){
           const a = S.voice[(r4*S.voice.length)|0], vp = (r5-.5)*1.2, said = samplePhrase(g,S,t0+from*d,a,d,vp,t0+bd), o = S.voice.filter(x => x.who!==a.who);
           if(o.length && r3>.65) samplePhrase(g,S,Math.max(t0+bd+2*d,said+.15),{...o[(r5*o.length)|0], free:true},d,-vp);   // a second slice answers once the first has finished
-          J.stay = {a, from, pan:vp, bar, until:bar+3};   // and it stays: it comes back at the same place in each of the next three bars
+          J.stay = {a:{...a, fix:featNow ? {clip:featNow.clip, sg:featNow.sg} : smpPool.length ? smpPool[Math.min(smpPool.length-1,(a.clip*smpPool.length)|0)] : null}, from, pan:vp, bar, until:bar+3};   // and it stays: it comes back at the same place in each of the next three bars
           cur.voice = true; note.push('the band drops to the bar line, a sample in the gap');   // the sample in the gap is cut off where the band comes back
         } else { swoosh(g,t0+from*d,(16-from)*d,'reverse',pan,r5); cur.fx = true; note.push('the band drops to the bar line under a reverse swell'); }
         J.land = {thump:true, rot:true};
