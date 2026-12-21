@@ -217,6 +217,14 @@ strong{font-weight:700}
 </main>
 
 <script>
+/* ?diag in the address: errors and playback numbers are also sent to the server that served the page, as requests for diag.gif that show up in its log */
+if(/[?&]diag\b/.test(location.search)){
+  window.diagSend = t => { try { new Image().src = 'diag.gif?'+encodeURIComponent(t)+'&'+Date.now(); } catch(_){} };
+  diagSend('ua '+navigator.userAgent+' | cores '+navigator.hardwareConcurrency+' | mem '+navigator.deviceMemory+' | '+innerWidth+'x'+innerHeight+'@'+devicePixelRatio);
+  addEventListener('error', e => diagSend('error '+e.message+' @'+e.lineno+':'+e.colno));
+  addEventListener('unhandledrejection', e => diagSend('rejection '+(e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+}
+
 "use strict";
 /* ---------- helpers ---------- */
 function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -2550,8 +2558,10 @@ function boot(data){
   if(/[?&]diag\b/.test(location.search || '')){   // ?diag in the address: a line of numbers about how playback is going on this device
     const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99;background:#000;color:#fff;font:12px monospace;padding:4px 6px';
     document.body.appendChild(d);
-    setInterval(() => { if(!ctx) return; const ps = ctx.playbackStats;
-      d.textContent = 'steps '+perf.steps+' late '+perf.late+' · longest stall '+perf.stall+' ms · ahead '+Math.round((.3+slack)*1000)+' ms · '+ctx.sampleRate+' Hz · buffer '+Math.round((ctx.baseLatency || 0)*1000)+' ms, out '+Math.round((ctx.outputLatency || 0)*1000)+' ms · clock '+(clock ? 'worker' : 'page')+(ps ? ' · underruns '+ps.underrunEvents+' ('+Math.round(ps.underrunDuration*1000)+' ms)' : ''); },1000);
+    let fr = 0, n = 0; const cnt = () => { fr++; requestAnimationFrame(cnt); }; cnt();
+    setInterval(() => { if(!ctx) return; const ps = ctx.playbackStats, fps = fr; fr = 0;
+      d.textContent = 't '+ctx.currentTime.toFixed(1)+' '+ctx.state+(playing ? ' playing' : ' stopped')+' · bank '+bankState+' · fps '+fps+(document.hidden ? ' hidden' : '')+' · hush '+(hush ? (hush.paused ? 'paused' : 'on') : 'none')+' · '+'steps '+perf.steps+' late '+perf.late+' · longest stall '+perf.stall+' ms · ahead '+Math.round((.3+slack)*1000)+' ms · '+ctx.sampleRate+' Hz · buffer '+Math.round((ctx.baseLatency || 0)*1000)+' ms, out '+Math.round((ctx.outputLatency || 0)*1000)+' ms · clock '+(clock ? 'worker' : 'page')+(ps ? ' · underruns '+ps.underrunEvents+' ('+Math.round(ps.underrunDuration*1000)+' ms)' : '');
+      if(window.diagSend && n++%5===0) diagSend(d.textContent); },1000);
   }
 }
 window.claude?.hot?.snapshot?.(() => ({seed, bpm, vals:{...vals}, enabled:{...enabled}, forced:{...forced}, radio, tapeKind, mods:{...mods}, ovr:{...ovr}}));
