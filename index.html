@@ -704,6 +704,9 @@ function makeSong(seed,M){
   S.wob = {cut:150+aq()*150, depth:2.6+aq()*1.6, q:3+aq()*6, drive:2+aq()*.4, tri:aq()<.5, rates:Array.from({length:16}, () => [.5,1,1,2,2,2,3,4,4,6][(aq()*10)|0]),
     hits:[[[0,16,0]],[[0,8,0],[8,8,0]],[[0,6,0],[6,10,1]],[[0,12,0],[12,4,2]],[[0,4,0],[6,10,0]]][(aq()*5)|0],
     kind:['classic','reese','vowel','growl','fold','nasal'][(aq()*6)|0], shape:['sine','triangle','sine','triangle','down','up'][(aq()*6)|0], wide:18+aq()*20, ratio:[1,2,3,.5][(aq()*4)|0], idx:3+aq()*5};
+  if(S.wob.kind==='nasal') S.wob.kind = 'reese';   // the nasal wobble was removed at the owner's wish: its tapes get the reese
+  { const wq = mulberry32(seed ^ 0x13198a2e);   // what the wobble bass goes through after its distortion: always a chorus, and one thing that gives it a character
+    S.wob.fx = {char:['body','phaser','comb'][(wq()*3)|0], f1:500+wq()*400, f2:1400+wq()*1200, ct:.0025+wq()*.0035, rate:.15+wq()*.25, scoop:wq()<.5 ? 1+((wq()*3)|0) : (wq(),0), wide:.002+wq()*.0015}; }
   // sections made only of samples: every tape has one, as a third bridge
   S.scale = S.mode.map(x => (S.root+x)%12);
   const z = mulberry32(seed ^ 0x2f0b4a3c), zp = a => a[(z()*a.length)|0];
@@ -715,7 +718,7 @@ function makeSong(seed,M){
   S.samp.bass = zp(['mbass','pbass','ub1','ub2','ub3','ub4','ub5','ub6','ub7']);   // a sampled bass: marimba, piano or one of the owner's seven
   S.bassSmp = z()<.75 && !atm ? S.samp.bass : '';       // three tapes in four play their bass line on it throughout
   { const ms = mulberry32(seed ^ 0x243f6a88), pk = a => a[(ms()*a.length)|0];   // the mid bass as a synthesiser, and the 808 bass: their own stream
-    Object.assign(S.mid,{det:15+ms()*15, cut:400+ms()*500, q:2+ms()*2, drive:3+ms()*2, div:pk([.5,1,2,3]), depth:.3+ms()*.5, sq:ms()<.6, barRamp:pk(['up','up','down','']),
+    Object.assign(S.mid,{det:15+ms()*15, cut:900+ms()*1100, q:2+ms()*2, drive:3+ms()*2, div:pk([.5,1,2,3]), depth:.3+ms()*.5, sq:ms()<.6, barRamp:pk(['up','up','down','']),
       shapes:Array.from({length:8},() => pk(['down','down','up','yoi','flat','down'])), dbl:ms()<.5});
     const r8 = ms(); if(S.jungle && !atm && (S.alt==='mid' && S.mid.dbl || r8<.15)){ S.bassKind = '808'; S.bassSmp = ''; } }   // an 808 under a doubled mid bass, and on about one jungle tape in seven besides
   S.chd = {src:z(), rhythm:zp([[0],[0,8],[0,6,12],[0,3,6,10],[4,12],[0,10]]), strum:zp([0,.012,.03,.05]), up:z()<.5, fam:zp(['strum','held','u1','u2','u3','u4','u1','u2','u3','u4'])};   // the Chords layer: when it strikes, and which family of recorded chords it prefers
@@ -756,7 +759,7 @@ function makeSong(seed,M){
   if(M.chdK){ const FAM = ['strum','held','u1','u2','u3','u4'];   // recorded chords: another set of recordings; on a tape built on one recording, another recording of the same chord
     if(S.chd.fix>=0){ const same = CHORDS.map((c,i) => i).filter(i => CHORDS[i][3].join()===CHORDS[S.chd.fix][3].join()); S.chd.fix = same[(same.indexOf(S.chd.fix)+M.chdK)%same.length]; }
     else S.chd.fam = FAM[(FAM.indexOf(S.chd.fam)+M.chdK)%FAM.length]; }
-  if(M.alt){ const V = [...['music box','mallet','glass','kalimba'].map(k => 'bell:'+k),...(OPT.acid ? ['acid:'] : []),...(OPT.mid ? ['mid:'] : []),...['classic','reese','vowel','growl','fold','nasal'].map(k => 'wobble:'+k)];   // third voice: the four bells, the acid line, the mid bass, the six wobbles
+  if(M.alt){ const V = [...['music box','mallet','glass','kalimba'].map(k => 'bell:'+k),...(OPT.acid ? ['acid:'] : []),...(OPT.mid ? ['mid:'] : []),...['classic','reese','vowel','growl','fold'].map(k => 'wobble:'+k)];   // third voice: the four bells, the acid line, the mid bass, the five wobbles
     const v = other(V,S.alt+':'+(S.alt==='bell' ? S.bellKind : S.alt==='wobble' ? S.wob.kind : ''),M.alt,0x1b56c4e9).split(':'); S.alt = v[0]; if(v[0]==='bell') setBell(v[1]); if(v[0]==='wobble') S.wob.kind = v[1]; }
   if(M.altP){ const q = strm(0x41c64e6d,M.altP), pk = a => a[(q()*a.length)|0];   // third voice: the bells' cycle, the acid line's steps, the wobble's notes and rates
     S.bellEvery = pk([2,3,4]); S.bellSeq = Array.from({length:pk([3,4,5,6,7])}, () => q()<.3 ? null : (q()*5)|0); if(S.bellSeq.every(v => v===null)) S.bellSeq[0] = 0; S.bellEveryB = S.bellEvery===3 ? pk([2,4]) : 3;
@@ -1330,7 +1333,7 @@ function buildSongGraph(S){
   for(let i=0;i<4096;i++) dcv[i] = Math.tanh(8*(i/2047.5-1));
   dist.curve = dcv; dist.oversample = '2x'; dhp.type = 'highpass'; dhp.frequency.value = 55; dtop.type = 'lowpass'; dtop.frequency.value = 6000;
   if(S.alt==='mid') buildMid(g,S,gain);
-  g.acidIn.connect(dist); dist.connect(dhp); dhp.connect(dtop); dtop.connect(dout); dout.connect(g.layers.bell); g.nodes.push(dist,dhp,dtop);
+  g.acidIn.connect(dist); dist.connect(dhp); dhp.connect(dtop); if(S.alt==='wobble') wobFx(g,S,dtop,dout,gain); else dtop.connect(dout); dout.connect(g.layers.bell); g.nodes.push(dist,dhp,dtop);
   send(g.layers.pad,E.revIn,.5);
   send(g.layers.chord,E.revIn,.45); send(g.layers.chord,E.dlyIn,.2);
   send(g.layers.lead,E.dlyIn,.5); send(g.layers.lead,E.revIn,.35);
@@ -1907,11 +1910,14 @@ function buildMid(g,S,gain){
   sat.curve = c; sat.oversample = '2x';
   for(const f of [f1,f2]){ f.type = 'lowpass'; f.frequency.value = M.cut; lg.connect(f.detune); } f1.Q.value = M.q; f2.Q.value = .7;
   lfo.type = 'triangle'; lfo.frequency.value = 2; lfo.connect(lg); lfo.start(); g.lfos.push(lfo);
-  hp.type = 'highpass'; hp.frequency.value = M.dbl ? 140 : 110; lp.type = 'lowpass'; lp.frequency.value = 4800;
+  // the low cut is a resonant high-pass that sits near each note's own pitch (set by midNote) and is swept up and down around it in time with the bars:
+  // it takes the bottom away and puts a moving peak where the note is. (Q of a high-pass is in decibels)
+  const sw = ctx.createOscillator(), sg = gain(700); sw.type = 'triangle'; sw.frequency.value = .5; sw.connect(sg); sg.connect(hp.detune); sw.start(); g.lfos.push(sw); g.midSw = sw; g.midHp = hp;
+  hp.type = 'highpass'; hp.frequency.value = 160; hp.Q.value = 15; lp.type = 'lowpass'; lp.frequency.value = 7500;
   g.midIn = gain(1); g.midIn.connect(f1); f1.connect(f2); f2.connect(drive); drive.connect(sat); sat.connect(hp); hp.connect(lp); lp.connect(out); out.connect(g.layers.bell);
   g.midF = [f1,f2]; g.midLfo = lfo; g.nodes.push(f1,f2,sat,hp,lp);
 }
-const MIDLVL = .125;   // set by measurement against the mid bass it replaced
+const MIDLVL = .07;   // set by measurement after the resonant high-pass, then raised a little at the owner's wish
 function midNote(g,S,midi,t,len,acc,slide,s,bar){
   if(!g.midIn) return;
   const M = S.mid, f = mtof(midi), e = ctx.createGain(), d = g.dNow || .1, pk = acc ? 1 : .8;
@@ -1922,8 +1928,9 @@ function midNote(g,S,midi,t,len,acc,slide,s,bar){
     if(slide){ o.frequency.setValueAtTime(f*mul*.84,t); o.frequency.exponentialRampToValueAtTime(f*mul,t+.06); } else o.frequency.value = f*mul;
     o.connect(m); m.connect(e); o.start(t); o.stop(t+len+.4); }
   // the filter: the LFO keeps to the tempo as it is now; the note's shape; the bar's rise or fall
-  g.midLfo.frequency.setValueAtTime(M.div/(4*d),t);
-  const k = bar%4===3 && M.barRamp ? Math.pow(2,(M.barRamp==='up' ? 1 : -1)*(s/8-1)) : 1, base = M.cut*k, lo = base*.55, hi = Math.min(base*4,3600), sh = M.shapes[(s>>1)%8];
+  g.midLfo.frequency.setValueAtTime(M.div/(4*d),t); g.midSw.frequency.setValueAtTime(1/(16*d*(M.div<2 ? 2 : 1)),t);   // the high-pass sweep: one turn in two bars, or in one
+  g.midHp.frequency.setTargetAtTime(f*1.2,t,.01);   // between about 0.8 and 1.8 times the note's frequency with the sweep
+  const k = bar%4===3 && M.barRamp ? Math.pow(2,(M.barRamp==='up' ? 1 : -1)*(s/8-1)) : 1, base = M.cut*k, lo = base*.55, hi = Math.min(base*4,6500), sh = M.shapes[(s>>1)%8];
   for(const F of g.midF){ const P = F.frequency; P.cancelScheduledValues(t);
     if(sh==='down'){ P.setValueAtTime(hi,t); P.exponentialRampToValueAtTime(base,t+Math.min(len*.9,.22)); }
     else if(sh==='up'){ P.setValueAtTime(lo,t); P.exponentialRampToValueAtTime(hi,t+len*.95); }
@@ -1963,6 +1970,23 @@ function acidStep(g,S,ch,s,t,d,busy){
    The distortion comes after the filters and is kept moderate, so that it is the sweep that pushes the sound in and out of it */
 const WOBK = {classic:'classic', reese:'reese', vowel:'vowel', growl:'growling', fold:'folded', nasal:'nasal'};
 const FOLD = new Float32Array(2048).map((_,i) => Math.sin((i/1023.5-1)*Math.PI*2.5));
+/* after the wobble bass's distortion. Below 160 Hz it goes on as it is, so that the bottom stays steady and in the middle. Above, first a character, one a tape:
+   body    two fixed resonances, like a small box it is played through
+   phaser  four all-pass filters moved slowly, mixed with the sound itself: notches that travel
+   comb    a very short delay fed back into itself, its length moving a little: a metallic ring
+   then a chorus: three copies delayed by 11 to 23 ms, each delay moving at its own slow rate, spread from left to right */
+function wobFx(g,S,inp,out,gain){
+  const C = S.wob.fx, bq = (type,f,q,db) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; if(db) b.gain.value = db; g.nodes.push(b); return b; };
+  const lfo = (hz,amt,param) => { const o = ctx.createOscillator(), m = gain(amt); o.type = 'sine'; o.frequency.value = hz; o.connect(m); m.connect(param); o.start(); g.lfos.push(o); };
+  const lo = bq('lowpass',160,.7), hi = bq('highpass',160,.7), bus = gain(1); inp.connect(lo); lo.connect(out); inp.connect(hi);
+  if(C.char==='body'){ const a = bq('peaking',C.f1,3,9), b = bq('peaking',C.f2,3.5,9), m = gain(.6); hi.connect(a); a.connect(b); b.connect(m); m.connect(bus); }
+  else if(C.char==='phaser'){ let n = hi; for(const f of [420,820,1500,2600]){ const a = bq('allpass',f,.8); lfo(C.rate,1100,a.detune); n.connect(a); n = a; } const d = gain(.6), w = gain(.6); hi.connect(d); d.connect(bus); n.connect(w); w.connect(bus); }
+  else { const dl = ctx.createDelay(.05), fb = gain(.55), tone = bq('lowpass',3200,.7), d = gain(.7), w = gain(.55); dl.delayTime.value = C.ct; lfo(C.rate,C.ct*.2,dl.delayTime);
+    hi.connect(dl); dl.connect(tone); tone.connect(fb); fb.connect(dl); hi.connect(d); d.connect(bus); dl.connect(w); w.connect(bus); g.nodes.push(dl); }
+  const dry = gain(.65); bus.connect(dry); dry.connect(out);
+  [[.011,.31,-.8],[.017,.47,.8],[.023,.73,0]].forEach(([dt,hz,pan]) => { const dl = ctx.createDelay(.05), w = gain(.4), p = ctx.createStereoPanner(); dl.delayTime.value = dt; lfo(hz,C.wide,dl.delayTime); p.pan.value = pan;
+    bus.connect(dl); dl.connect(w); w.connect(p); p.connect(out); g.nodes.push(dl,p); });
+}
 function wobStep(g,S,ch,s,bar,t,d,busy){
   const W = S.wob, K = W.kind;
   for(const [at,len,ni] of busy ? W.hits : [[0,16,0]]) if(at===s){   // in the background: one long note a bar, wobbling slowly
@@ -1971,7 +1995,9 @@ function wobStep(g,S,ch,s,bar,t,d,busy){
     lfo.type = W.shape==='sine' || W.shape==='triangle' ? W.shape : 'sawtooth';   // a rising saw opens slowly and snaps shut; falling, it plucks
     for(let b=0;b*4<len;b++) lfo.frequency.setValueAtTime((busy ? W.rates[(bar*4+(s>>2)+b+(g.junc ? g.junc.rot*5 : 0))%16] : .5)/(4*d),t+b*4*d);
     const mod = (param,amt) => { const m = ctx.createGain(); m.gain.value = amt*sign; lfo.connect(m); m.connect(param); };
-    const osc = (type,det,lvl,to) => { const o = ctx.createOscillator(), m = ctx.createGain(); o.type = type; o.frequency.value = f; o.detune.value = det; m.gain.value = lvl; o.connect(m); m.connect(to); o.start(t); o.stop(end); return o; };
+    const osc = (type,det,lvl,to) => { const o = ctx.createOscillator(), m = ctx.createGain(); o.type = type; o.frequency.value = f; o.detune.value = det; m.gain.value = lvl; o.connect(m); m.connect(to); o.start(t); o.stop(end);
+      if(W.fx.scoop && busy){ o.detune.setValueAtTime(det-W.fx.scoop*100,t); o.detune.linearRampToValueAtTime(det,t+.07); }   // on some tapes each note is scooped up from a semitone or more below
+      return o; };
     const bq = (type,freq,q) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = freq; b.Q.value = q; return b; };
     const pre = ctx.createGain(), mid = W.cut*Math.pow(2,W.depth/2);   // the oscillators' mix, on its way to the filters
     let lvl = 1;
@@ -2593,7 +2619,7 @@ function showTraits(){
   $('traits').innerHTML = rows.map(([a,b]) => '<dt>'+a+'</dt><dd>'+b+'</dd>').join('');
   // which instrument has which effect: the fixed ones first, then where the tape's signature effect sits on it
   const how = P => ({throw:' (only the last beat of each bar)', swell:' (rising over each four bars)'}[P.mode] || ''), sig = k => { const w = []; if(S.sfx.A.on.includes(k)) w.push('A'+how(S.sfx.A)); if(S.sfx.B.on.includes(k)) w.push('B'+how(S.sfx.B)); return w.length ? '; the tape\'s '+SFXN[S.sfx.kind]+' in '+w.join(' and in ')+", and in A'" : ''; };
-  const third = S.alt==='mid' ? 'two detuned sawtooth waves through a low-pass filter that moves in time with the beat and with each note, distortion after it, its low end cut away'+(S.mid.dbl ? '; doubled with the bass, which is its bottom' : '')+'; a little tape echo and a little reverb' : S.alt==='bell' ? 'alternate from side to side; a lot of tape echo and a lot of reverb' : S.alt==='acid' ? 'distortion after its filter; some tape echo, a little reverb' : 'distortion after its filter; a little tape echo and a little reverb';
+  const third = S.alt==='mid' ? 'two detuned sawtooth waves through a low-pass filter that moves in time with the beat and with each note, distortion after it, and a resonant high-pass swept around the note'+(S.mid.dbl ? '; doubled with the bass, which is its bottom' : '')+'; a little tape echo and a little reverb' : S.alt==='bell' ? 'alternate from side to side; a lot of tape echo and a lot of reverb' : S.alt==='acid' ? 'distortion after its filter; some tape echo, a little reverb' : 'distortion after its filter; a little tape echo and a little reverb';
   const fx = [['Pads','spread wide, one side a few milliseconds late; a slow filter sweep; a lot of reverb'+sig('pad')],['Chords','each one placed somewhere new between left and right; some reverb, a little tape echo'+sig('chord')],
     ['Lead','drifts slowly from side to side; a lot of tape echo, some reverb; '+{vibrato:'deep vibrato',unison:'vibrato and two voices drifting apart',scoop:'vibrato, and each note bends into tune',shadow:'vibrato, and a quiet copy a fifth or an octave away'}[S.lp.mode]+sig('lead')],
     [ALT[S.alt],third+sig('bell')],['Bass','dry, in the middle'+sig('bass')],['Drums','tape saturation and a low-pass at 7.5 kHz; a little reverb; hats tick from side to side'+sig('drum')],
@@ -2766,7 +2792,7 @@ const HOW = {   // for each part: the rule that wrote it, with what the rule dre
   chord:S => (S.chd.fix>=0 ? 'One recording, re-pitched to every chord root' : 'For each chord the recording is picked that fits its notes with the least re-pitching, the "'+S.chd.fam+'" set first')+'. It strikes on steps '+S.chd.rhythm.join(' ')+(S.jb ? ' ('+S.jb.chd+')' : '')+', each strike held until the next'+(S.chd.strum ? ', strummed '+(S.chd.up ? 'upwards' : 'downwards') : '')+'. Where the plan does not mark the chords busy, only the strike on a chord change is played.',
   bell:S => S.alt==='bell' ? 'A cycle of '+S.bellSeq.length+' slots, each a note of the current chord or a rest ('+S.bellSeq.map(v => v===null ? '–' : v+1).join(' ')+'), one slot every '+S.bellEvery+' steps in A and every '+S.bellEveryB+' in B, so it drifts against the bar; half as often when not busy. Sound: two-operator FM, "'+S.bellKind+'".'
     : S.alt==='wobble' ? 'Notes on steps '+S.wob.hits.map(h => h[0]).join(' ')+' of the bar, on the chord\'s bass note; the filter is swept by an LFO whose rate changes each bar from a drawn list ('+S.wob.rates.slice(0,8).join(' ')+' … per beat). Sound: "'+S.wob.kind+'" wobble, distortion after the filter.'
-    : 'Sixteen steps, each drawn on or off (9 in 10 on the beats, 6 in 10 between), with a chord note, 1 in 4 accented, about 1 in 5 sliding: on steps '+S.acid.steps.map((x,i) => x.on ? i : -1).filter(i => i>=0).join(' ')+'. '+(S.alt==='acid' ? 'Sound: a '+S.acid.wave+' wave through a resonant filter that each note opens, distortion after it.' : (S.mid.dbl ? 'Doubled: while the bass plays, the mid bass plays the bass line\'s notes above it; alone, ' : 'The mid bass plays ')+'the accented, sliding and on-the-beat steps, each held until the next. Sound: two sawtooth waves '+Math.round(S.mid.det)+' cents either side of the note'+(S.mid.sq ? ' and a square wave an octave below' : '')+'; a low-pass filter at '+Math.round(S.mid.cut)+' Hz moved by an LFO ('+({.5:'one turn in two beats',1:'one turn a beat',2:'two turns a beat',3:'three turns a beat'})[S.mid.div]+') and by a shape for each note ('+S.mid.shapes.map(x => ({down:'closing',up:'opening',yoi:'opening and closing',flat:'still'})[x]).join(', ')+')'+(S.mid.barRamp ? ', '+(S.mid.barRamp==='up' ? 'rising' : 'falling')+' through every fourth bar' : '')+'; distortion after the filter.'),
+    : 'Sixteen steps, each drawn on or off (9 in 10 on the beats, 6 in 10 between), with a chord note, 1 in 4 accented, about 1 in 5 sliding: on steps '+S.acid.steps.map((x,i) => x.on ? i : -1).filter(i => i>=0).join(' ')+'. '+(S.alt==='acid' ? 'Sound: a '+S.acid.wave+' wave through a resonant filter that each note opens, distortion after it.' : (S.mid.dbl ? 'Doubled: while the bass plays, the mid bass plays the bass line\'s notes above it; alone, ' : 'The mid bass plays ')+'the accented, sliding and on-the-beat steps, each held until the next. Sound: two sawtooth waves '+Math.round(S.mid.det)+' cents either side of the note'+(S.mid.sq ? ' and a square wave an octave below' : '')+'; a low-pass filter at '+Math.round(S.mid.cut)+' Hz moved by an LFO ('+({.5:'one turn in two beats',1:'one turn a beat',2:'two turns a beat',3:'three turns a beat'})[S.mid.div]+') and by a shape for each note ('+S.mid.shapes.map(x => ({down:'closing',up:'opening',yoi:'opening and closing',flat:'still'})[x]).join(', ')+')'+(S.mid.barRamp ? ', '+(S.mid.barRamp==='up' ? 'rising' : 'falling')+' through every fourth bar' : '')+'; distortion after the filter, then a resonant high-pass near the note itself, swept up and down over '+(S.mid.div<2 ? 'two bars' : 'a bar')+'.'),
   bass:S => (S.jb ? 'Jungle line. A: '+S.jb.bass+' (steps '+stepsOf(S.bassPat)+'); B: '+S.jb.bassB+' (steps '+stepsOf(S.bassPatB)+'). Half steps are sixteenths of the break.' : S.atmos ? 'Long sub notes on the chord root: A on steps '+stepsOf(S.bassPat)+', B on '+stepsOf(S.bassPatB)+'.' : 'Written line: the chord root on the downbeat, then hits drawn from a list of off-beat places (A on steps '+stepsOf(S.bassPat)+'), some an octave or a fifth up. B is made against A: it '+S.bCon.bass+' (steps '+stepsOf(S.bassPatB)+').'+(S.bassKind==='octave' ? ' Octave notes are added on steps 2 6 10 14 where the line is silent.' : ''))+' Lightly, it plays downbeats only. Sound: '+(S.bassSmp ? 'sample "'+S.bassSmp+'", re-pitched' : '"'+S.bassKind+'" synthesised')+'.',
   drum:S => { const D = S.drums, k = S.kick.map((v,i) => v ? i : -1).filter(i => i>=0).join(' '), sn = S.snare.map((v,i) => v ? i : -1).filter(i => i>=0).join(' ');
     return ({none:'Synthesised kit. ', busy:'Synthesised kit; at the busy level the recorded break instead. ', all:'A recorded break at the tape\'s tempo, at double time when busy. ', jungle:'A recorded break at double time throughout. '})[D.brk]+(D.brk!=='jungle' && D.brk!=='all' ? 'A kick line (steps '+k+') and backbeat (steps '+sn+') are drawn; four variants of the bar are made by adding ghost notes, hats and pushed kicks; light removes hits, busy adds them. B gets its own kick line. ' : '')+(D.sm ? 'Break: "'+BRK[D.sm.bi][1]+'"'+(D.sm.biB!==undefined ? ' in A, "'+BRK[D.sm.biB][1]+'" in B' : '')+', cut on every sixteenth; a bar is its slices in order with a few drawn operations: eighths swapped, a slice rolled, a beat re-pitched, a rest, a slice reversed, the downbeat stuttered. ' : '')+'Fills at the end of four bars. Sequence bridge: '+(D.sm ? 'the "'+BRK[D.sm.biX][1]+'" break or ' : '')+D.xName+'.'; }
