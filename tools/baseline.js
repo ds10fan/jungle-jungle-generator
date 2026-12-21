@@ -1996,7 +1996,7 @@ function introStep(g,S,s,bar,t0,d){
   if(kind==='note' && bar===0){ introNote(g,S,t0,I*bd); note.push('one note, held for '+I+' bars, through the '+SFXN[S.sfx.kind]); }
   if(kind==='sample'){ if(bar===0 && introSample(g,S,t0,false)) note.push('the tape opens with its sample alone: '+tapeSamples(S).A.clip.name); if(bar===2 && introSample(g,S,t0,true)) note.push('the sample again, an octave down'); }
   if(kind==='stabs'){ introStab(g,S,t0,d,1); if(bar===0) note.push('the first chord, struck once a bar, with its echoes');
-    if(bar>=I/2 && bar<I-1 && !S.beatless){ for(let i=0;i<8;i++) ride(g,S,t0+i*2*d,i%2 ? .35 : .55); cur.drum = true; if(bar===I/2) note.push('a light cymbal under it'); } }
+    if(bar>=I/2 && !S.beatless){ for(let i=0;i<8;i++) ride(g,S,t0+i*2*d,i%2 ? .35 : .55); cur.drum = true; if(bar===I/2) note.push('a light cymbal under it'); } }
   if(bar===I-1){
     const nx = stateAt(I), enter = MUSIC.filter(k => nx.cur[k] && (!cur[k] || k==='drum') && !(k==='bell' && S.alt==='wobble')).sort((a,b) => (b==='drum')-(a==='drum')).slice(0,2);
     swoosh(g,t0,bd,'rise',0,.5); cur.fx = true;
