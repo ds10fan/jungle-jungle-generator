@@ -1978,13 +1978,19 @@ function tom(g,S,t,i){
 /* one slot of a sampled break: a slice of the recording, played at the speed that fits the slot, cut off at the slot's end so that rests stay rests.
    A slice may be re-struck several times within its span (a roll), pitched, or played backwards; each new slice cuts off the one before */
 let brk = [];
-function brkHit(g,B,ev,t,slot,rate){
+function brkHit(g,B,ev,t,slot,rate,held){
   const n = ev.r || 1, span = slot*(ev.span || 1), sub = span/n, i0 = ev.s%B.T.length, a = B.T[i0]+B.off, own = (i0+1<B.T.length ? B.T[i0+1] : B.buf.duration-B.off)-B.T[i0];
-  if(ev.rev && !B.rev){ const src = B.buf, r = ctx.createBuffer(1,src.length,src.sampleRate), d = src.getChannelData(0), o = r.getChannelData(0); for(let i=0;i<d.length;i++) o[i] = d[d.length-1-i]; B.rev = r; }
+  if((ev.rev || held) && !B.rev){ const src = B.buf, r = ctx.createBuffer(1,src.length,src.sampleRate), d = src.getChannelData(0), o = r.getChannelData(0); for(let i=0;i<d.length;i++) o[i] = d[d.length-1-i]; B.rev = r; }
   for(let k=0;k<n;k++){
     const s = ctx.createBufferSource(), e = ctx.createGain(), tt = t+k*sub, pr = clamp(rate*Math.pow(2,((ev.p || 0)+(ev.pr || 0)*k)/12),.4,3.2), len = Math.min(sub*pr,own*(ev.span || 1)+.02), v = (ev.v || 1)*B.lvl*BRKLVL*(n>1 ? .75+.25*k/(n-1) : 1);
     s.buffer = ev.rev ? B.rev : B.buf; s.playbackRate.value = pr;
-    e.gain.setValueAtTime(0,tt); e.gain.linearRampToValueAtTime(v,tt+.002); e.gain.setValueAtTime(v,tt+Math.max(.004,len/pr-.004)); e.gain.linearRampToValueAtTime(0,tt+len/pr);
+    // a break held at its slowest speed on a slower tape: the slice ends before its slot does, and a row of such holes sounds like a machine that cannot keep up.
+    // The hole is filled with the end of the slice played backwards and dying away (what a slicer's "stretch" does)
+    const end = tt+len/pr, hole = held && !ev.rev ? Math.min(tt+sub-end,len/pr*.8) : 0, fill = hole>.006;
+    e.gain.setValueAtTime(0,tt); e.gain.linearRampToValueAtTime(v,tt+.002);
+    if(fill){ e.gain.setValueAtTime(v,end-.004); e.gain.linearRampToValueAtTime(v*.7,end); e.gain.setTargetAtTime(v*.12,end,hole*.45); e.gain.setValueAtTime(v*.12+v*.58*Math.exp(-(hole-.004)/(hole*.45)),end+hole-.004); e.gain.linearRampToValueAtTime(0,end+hole);
+      const b = ctx.createBufferSource(); b.buffer = B.rev; b.playbackRate.value = pr; b.connect(e); b.start(end,Math.max(0,B.buf.duration-a-len),hole*pr+.02); }
+    else { e.gain.setValueAtTime(v,tt+Math.max(.004,len/pr-.004)); e.gain.linearRampToValueAtTime(0,tt+len/pr); }
     if(g.brkE){ g.brkE.gain.cancelScheduledValues(tt); g.brkE.gain.setTargetAtTime(0,tt,.002); }
     g.brkE = e;
     s.connect(e); e.connect(g.drumIn); s.start(tt,Math.max(0,ev.rev ? B.buf.duration-a-len : a),len+.02);
@@ -2264,8 +2270,8 @@ function scheduleStep(n,t0){
     if(h) noiseHit(g,t+j(),'highpass',S.hatCut,.7,h.vel*(.12+Math.random()*.05),h.open ? .07 : .014,s%4<2 ? -.4 : .4);
   }
   else if(cur.drum && g.sbar && brk[g.sbi]){
-    const B = brk[g.sbi], n = g.sbar.n/16, slot = d/n, rate = clamp(15/B.bpm/slot,n===1 ? .75 : .9,2.4);   // a slowed break is not slowed below three quarters of its speed: its slices then leave gaps
-    for(let u=0;u<n;u++){ const ev = g.sbar.ev[s*n+u]; if(ev) brkHit(g,B,ev,n===1 ? t : t0+u*slot,slot,rate); }
+    const B = brk[g.sbi], n = g.sbar.n/16, slot = d/n, want = 15/B.bpm/slot, rate = clamp(want,n===1 ? .75 : .9,2.4);   // a slowed break is not slowed below three quarters of its speed: its slices then end early, and brkHit fills the holes
+    for(let u=0;u<n;u++){ const ev = g.sbar.ev[s*n+u]; if(ev) brkHit(g,B,ev,n===1 ? t : t0+u*slot,slot,rate,want<rate); }
   }
   else if(cur.drum){
     const j = () => (Math.random()-.5)*.008, ht = X==='halftime', b = g.dbar, fast = b.fast && !ht, K = ht ? S.kickH : fast ? NONE16 : b.k, Sn = ht ? S.snareH : fast ? NONE16 : b.sn, hv = () => .9+Math.random()*.2;
