@@ -2046,9 +2046,9 @@ function scheduleStep(n,t0){
         const from = r3<.5 ? 8 : 12, M = g.bus.gain;
         M.setTargetAtTime(0,t0+from*d,.005); M.setTargetAtTime(1,t0+bd-.004,.003);
         if(wantVoice || r4<.3){
-          const a = S.voice[(r4*S.voice.length)|0], vp = (r5-.5)*1.2, said = samplePhrase(g,S,t0+from*d,a,d,vp,t0+bd), o =   // the sample in the gap ends where the band comes back S.voice.filter(x => x.who!==a.who);
+          const a = S.voice[(r4*S.voice.length)|0], vp = (r5-.5)*1.2, said = samplePhrase(g,S,t0+from*d,a,d,vp,t0+bd), o = S.voice.filter(x => x.who!==a.who);
           if(o.length && r3>.65) samplePhrase(g,S,Math.max(t0+bd+2*d,said+.15),{...o[(r5*o.length)|0], free:true},d,-vp);   // a second slice answers once the first has finished
-          cur.voice = true; note.push('the band drops to the bar line, a sample in the gap');
+          cur.voice = true; note.push('the band drops to the bar line, a sample in the gap');   // the sample in the gap is cut off where the band comes back
         } else { swoosh(g,t0+from*d,(16-from)*d,'reverse',pan,r5); cur.fx = true; note.push('the band drops to the bar line under a reverse swell'); }
         J.land = {thump:true, rot:true};
       } else if(rec==='fill'){
