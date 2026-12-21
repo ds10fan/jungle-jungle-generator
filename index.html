@@ -239,7 +239,7 @@ const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
 const $ = id => document.getElementById(id);
 /* Two recent additions are kept behind switches, so that either can be taken out again by setting it to false. With a switch off, every tape is exactly what it was
    before the addition: atmos, the atmospheric-jungle tapes (one in ten) and their entry under New tapes; mid, the distorted mid-range bass that replaces half the acid lines */
-const OPT = {atmos:true, mid:true, acid:false, flute:false};   // acid: the 303-style line as a third voice; flute: the flute as a lead. Both switched off at the owner's wish; the code is kept
+const OPT = {atmos:true, mid:true, acid:false, flute:false, whistle:false};   // acid: the 303-style line as a third voice; flute, whistle: two of the leads. All three switched off at the owner's wish; the code is kept
 const NOTE = ['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
 /* a tape's scale: seven notes picked at random. It always holds the notes its harmony needs, between two and four half steps,
    no gap wider than a minor third and never three half steps in a row */
@@ -566,7 +566,7 @@ function makeSong(seed,M){
   S.padKind = qp(['analog','organ','glass','felt','strings']);              // 2 pad instrument
   S.padRhythm = qp(['held','held','pulse','swell','stab']);                // 3 how the chords are played
   S.padPulse = qp([[0,6,12],[0,8],[0,4,8,12],[0,3,6,10,12],[0,10]]);
-  S.leadKind = qp(['synth','flute','pluck','whistle','reed']); if(S.leadKind==='flute' && !OPT.flute) S.leadKind = 'reed';   // (a tape that drew the flute gets the reed)             // 4 lead instrument
+  S.leadKind = qp(['synth','flute','pluck','whistle','reed']); if(S.leadKind==='flute' && !OPT.flute) S.leadKind = 'reed'; if(S.leadKind==='whistle' && !OPT.whistle) S.leadKind = 'synth';   // (a tape that drew the flute gets the reed; one that drew the whistle, the synth)             // 4 lead instrument
   S.bellKind = qp(['music box','mallet','glass','kalimba']);               // 5 bell instrument
   S.bassKind = qp(['sub','pluck','octave','fuzz']);                        // 6 bass instrument
   S.groove = qp(['boom-bap','broken','steady','shuffle','beatless']);      // 7 groove
@@ -738,7 +738,7 @@ function makeSong(seed,M){
     if(S.outroKind!=='cut') S.cut = S.outroKind==='echo' ? 8 : 15; }   // only the plain ending stops at a random sixteenth; the others have their own moment
   { const sq = mulberry32(seed ^ 0x9b05688c), spot = () => ({from:((sq()*3)|0)*S.secBars/4, len:S.secBars/2}); S.featPickB = sq(); S.smpPlan = {A:spot(), B:spot()}; }
   // ---- the listener's changes, part by part. "Another" steps through the others in an order of the tape's own; a rewritten part draws from a stream of its own
-  if(M.lead){ const LK = ['synth',...(OPT.flute ? ['flute'] : []),'pluck','whistle','reed','choir'], k = LK[(LK.indexOf(S.lv.mode==='always' ? 'choir' : S.leadKind)+M.lead)%LK.length];   // lead: the five instruments and the choir, in turn
+  if(M.lead){ const LK = ['synth',...(OPT.flute ? ['flute'] : []),'pluck',...(OPT.whistle ? ['whistle'] : []),'reed','choir'], k = LK[(LK.indexOf(S.lv.mode==='always' ? 'choir' : S.leadKind)+M.lead)%LK.length];   // lead: the five instruments and the choir, in turn
     if(k==='choir') S.lv.mode = 'always'; else { if(S.lv.mode==='always') S.lv.mode = 'none'; S.leadKind = k; }
     if(S.introVoice==='lead' && LEADK[S.leadKind].sus===0) S.introVoice = 'pad'; }
   if(M.padK) setPad(other(['analog','organ','glass','felt','strings'],S.padKind,M.padK,0x68e31da4));

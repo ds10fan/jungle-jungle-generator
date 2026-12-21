@@ -53,7 +53,7 @@ When a change is meant to leave tapes alone, prove it: compare `makeSong(seed)` 
 
 | Section | What is there |
 |---|---|
-| helpers | `mulberry32`, `mtof`, `clamp`, `$`, `OPT` (switches for the atmospheric style, the mid bass, and the acid line and flute lead, both off) |
+| helpers | `mulberry32`, `mtof`, `clamp`, `$`, `OPT` (switches for the atmospheric style, the mid bass, and the acid line and the flute and whistle leads, all three off) |
 | composition | `makeSong(seed, M)`: scale, harmony style, chords A/B, tune phrases, bass, drums, bridges, effects. `M` holds the listener's part changes. Also `addBridges`, `makeDrums`, `makeFx`, the `BRK` break table and `BREAKS` written patterns |
 | state | `vals` (sliders), `enabled`, `ovr` (the listener's levels by block and layer), `LV` |
 | the machine | `buildEngine` (shared chain `E`: tape delay, saturation, tone, compressor, reverb, echo), `buildSfx`, `buildSongGraph` (per-tape graph `G`), `disposeGraph` |
