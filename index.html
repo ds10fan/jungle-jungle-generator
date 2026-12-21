@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Daylight Reels</title>
-<meta name="claude:search" content="Daylight Reels is a generative music player that composes endless hazy tape music live in the browser from a four-letter tape code, mixing synthesised layers with sampled chords, bass, effects and voices. It shows how each piece is made: the scale, the chords, the section order, a plan of which layers play in the coming bars, and a running log of mutes, sweeps and section changes. You can change how each layer plays in any four bars of the plan, mute a layer or hear it alone, set tempo, tape wobble, hiss, brightness, echo and reverb, jump between sections, fire sound events and play four random recordings by hand. A and B each have a planned sample of their own, and some tapes have a B into A section, where A's parts come into B one after another. On the tape in hand each part has two buttons: one writes what it plays again (a new melody, rhythm, bass line, drum patterns), one gives it another sound (instrument, recordings, kit or break). Also: ambient generator, lo-fi synth, generative harmony, Web Audio toy.">
+<meta name="claude:search" content="Daylight Reels is a generative music player that composes endless hazy tape music live in the browser from a four-letter tape code, mixing synthesised layers with sampled chords, bass, effects and voices. It shows how each piece is made: the scale, the chords, the section order, a plan of which layers play in the coming bars, and a running log of mutes, sweeps and section changes. You can change how each layer plays in any four bars of the plan, mute a layer or hear it alone, set tempo, tape wobble, hiss, brightness, echo and reverb, jump between sections, fire sound events and play ten random recordings by hand, in key. A and B each have a planned sample of their own, and some tapes have a B into A section, where A's parts come into B one after another. On the tape in hand each part has two buttons: one writes what it plays again (a new melody, rhythm, bass line, drum patterns), one gives it another sound (instrument, recordings, kit or break). Also: ambient generator, lo-fi synth, generative harmony, Web Audio toy.">
 <style>
 /* A plain working page: one column of labelled panels on a quiet background, system type, ordinary buttons, sliders and tick boxes. */
 :root{
@@ -196,7 +196,7 @@ strong{font-weight:700}
     <h2 id="h-cue">Jump and trigger</h2>
     <div class="set"><h3>Jump to a section</h3><div class="row" id="secBtns"></div><p class="hint">A jump lands on the next bar line and starts playback if it is stopped.</p></div>
     <div class="set"><h3>Fire an event</h3><div class="row" id="fxBtns"></div></div>
-    <div class="set"><h3>Play a sample</h3><div class="row" id="smpBtns"></div><p class="hint">Four recordings picked at random, played the moment you press, each moved to the nearest note of the scale now sounding. The first button picks four others.</p></div>
+    <div class="set"><h3>Play a sample</h3><div class="row" id="smpBtns"></div><p class="hint">Ten recordings picked at random from all of them, played the moment you press, each moved to the nearest note of the scale now sounding. The first button picks ten others.</p></div>
     <div class="set"><h3>Change a part</h3>
       <div class="scroll-x"><table id="parts"></table></div>
       <p class="hint"><span id="fixLine"></span><button class="btn small" type="button" id="fixBack" hidden>Back to the tape as it was</button></p>
@@ -1776,24 +1776,24 @@ function sampleAlone(q){
   if(len<gap-8*d) chop(G,q,t1+gap/2,gap/2,.5,.8,0);
   setTimeout(() => { if(playing) logLine('the band stops for '+(bars===1 ? 'a bar' : 'two bars')+': '+q.clip.name+' alone'); },Math.max(0,(t1-ctx.currentTime)*1000));
 }
-/* four recordings to play by hand, always in tune and in key: the tape code picks them, and the first button picks four others at random */
+/* ten recordings to play by hand, always in tune and in key: the tape code picks them, and the first button picks ten others at random */
 let pads = [];
 function drawPads(fresh){
-  const B = ownBank || bank, all = []; for(const clip of B) for(const sg of clip.segs) if(sampleFit(sg) && sg.tune) all.push({clip, sg});   // only what can be tuned
+  const B = ownBank || bank, all = []; for(const clip of B) for(const sg of clip.segs) if(sampleFit(sg)) all.push({clip, sg});
   const rq = fresh ? Math.random : mulberry32(seed ^ 0xbb67ae85); pads = [];
-  for(let i=0;i<4 && all.length;i++) pads.push(all.splice((rq()*all.length)|0,1)[0]);
+  for(let i=0;i<10 && all.length;i++) pads.push(all.splice((rq()*all.length)|0,1)[0]);
   paintPads();
 }
 async function playPad(q){
   if(!playing) await play(); if(!playing || !G) return;
-  const key = inKey(q.sg.tune,keyNow || song.scale), rate = Math.pow(2,key/12);   // moved to the nearest note of the scale now sounding, which also takes out how far off pitch the recording is
-  chop(G,q,ctx.currentTime+.03,(q.sg.b-q.sg.a)/rate,rate,.9,0); logLine('sample played by hand: '+q.clip.name+' at '+sliceAt(q.sg)+', on '+NOTE[((Math.round(q.sg.tune+key)%12)+12)%12]); lastSmp = q; paintFeat();
+  const key = q.sg.tune ? inKey(q.sg.tune,keyNow || song.scale) : 0, rate = Math.pow(2,key/12);   // moved to the nearest note of the scale now sounding, which also takes out how far off pitch the recording is
+  chop(G,q,ctx.currentTime+.03,(q.sg.b-q.sg.a)/rate,rate,.9,0); logLine('sample played by hand: '+q.clip.name+' at '+sliceAt(q.sg)+(q.sg.tune ? ', on '+NOTE[((Math.round(q.sg.tune+key)%12)+12)%12] : ', as it is: no pitch found')); lastSmp = q; paintFeat();
 }
 function paintPads(){
   const row = $('smpBtns'); if(!row || !row.appendChild) return; row.textContent = '';
   const btn = (text,fn,wide) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = text; if(wide && b.style) b.style.cssText = 'width:11em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; b.addEventListener('click', fn); row.appendChild(b); };
   if(!pads.length){ row.textContent = bankState==='ready' ? 'no recordings' : 'The recordings load when you press Play.'; return; }
-  btn('Four others',() => drawPads(true));
+  btn('Ten others',() => drawPads(true));
   for(const q of pads) btn(q.clip.name+' '+sliceAt(q.sg),() => playPad(q),true);
 }
 function setFeatured(q){ featured = q && !(featured && featured.sg===q.sg) ? q : null; paintFeat(); }
