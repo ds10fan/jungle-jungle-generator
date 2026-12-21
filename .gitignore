@@ -3,3 +3,5 @@ tools/node_modules/
 samples/*.zip
 samples/*.wav
 samples/ubrk-*.mp3
+samples/ufx-121.mp3
+samples/ufx-122.mp3
