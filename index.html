@@ -1683,7 +1683,7 @@ function collage(g,S,ch,s,sb,bis,t,d){
 }
 function paintBank(note){ const msg = note || (['idle','loading','ready'].includes(bankState) ? '' : 'the recordings could not be loaded: the tape plays without samples'); if(msg) logLine(msg); }
 /* one slice, as its tape plays it: whole, backwards, or stuttered on the eighths before it is let go */
-function samplePhrase(g,S,t,v,d,pan){
+function samplePhrase(g,S,t,v,d,pan,stopAt){   // stopAt: the moment it is cut off, however much of it is left
   const B = ownBank || bank; if(!B.length) return t;
   const vx = B.filter(c => c.vox), voice = vx.length>0 && v.clip<.35, L = voice ? vx : B, x = !vx.length ? v.clip : voice ? v.clip/.35 : (v.clip-.35)/.65;   // about a third of a tape's picks are voices
   let clip = L[Math.min(L.length-1,(x*L.length)|0)], sg = clip.segs[Math.min(clip.segs.length-1,(v.at*clip.segs.length)|0)];
@@ -1694,7 +1694,8 @@ function samplePhrase(g,S,t,v,d,pan){
   const hp = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter(), env = ctx.createGain(), p = ctx.createStereoPanner(), A = env.gain;
   const [hf,lf,lq] = sp.fx==='radio' ? [500,2600,2] : sp.fx==='room' ? [140,5000,.7] : [300,3400,.7];   // each speaker is a way of hearing: a radio, a room, a telephone
   hp.type='highpass'; hp.frequency.value=hf; lp.type='lowpass'; lp.frequency.value=lf; lp.Q.value=lq; p.pan.value = pan;
-  hp.connect(lp); lp.connect(env); env.connect(p); p.connect(g.layers.voice);
+  hp.connect(lp); lp.connect(env); p.connect(g.layers.voice);
+  if(stopAt){ const gate = ctx.createGain(); gate.gain.setTargetAtTime(0,stopAt-.012,.004); env.connect(gate); gate.connect(p); } else env.connect(p);
   const cut = (buf,when,off,l) => { const s = ctx.createBufferSource(); s.buffer = buf; s.playbackRate.value = rate; s.connect(hp); s.start(when,off,l); };
   let end = t+dur;
   A.setValueAtTime(0,t);
@@ -1709,7 +1710,7 @@ function samplePhrase(g,S,t,v,d,pan){
     cut(clip.buf,t1,sg.a,len); A.setTargetAtTime(lvl,t1,.006); end = t1+dur; A.setTargetAtTime(0,end-.06,.02);
   } else { cut(clip.buf,t,sg.a,len); A.setTargetAtTime(lvl,t,.008); A.setTargetAtTime(0,end-.06,.02); }
   showSaid({clip, sg}, clip.name, Math.floor(sg.a/60)+':'+String(Math.floor(sg.a%60)).padStart(2,'0')+(v.mode==='reverse' ? ', backwards' : v.mode==='chop' ? ', stuttered' : '')+(sp.whisper ? ', half speed' : '')+(sg.tune ? ', on '+NOTE[((Math.round(sg.tune+12*Math.log2(base)+key)%12)+12)%12] : ''), t);
-  return end;
+  return stopAt ? Math.min(end,stopAt) : end;
 }
 /* a sample the listener has asked for with the Different sample button. It belongs to the tape it was picked on: a new tape starts with only its own. While one is picked it comes back at every change point, whole, backwards or stuttered,
    and in the bars between it is cut into the song's own rhythm, tuned to the chord */
@@ -2045,7 +2046,7 @@ function scheduleStep(n,t0){
         const from = r3<.5 ? 8 : 12, M = g.bus.gain;
         M.setTargetAtTime(0,t0+from*d,.005); M.setTargetAtTime(1,t0+bd-.004,.003);
         if(wantVoice || r4<.3){
-          const a = S.voice[(r4*S.voice.length)|0], vp = (r5-.5)*1.2, said = samplePhrase(g,S,t0+from*d,a,d,vp), o = S.voice.filter(x => x.who!==a.who);
+          const a = S.voice[(r4*S.voice.length)|0], vp = (r5-.5)*1.2, said = samplePhrase(g,S,t0+from*d,a,d,vp,t0+bd), o =   // the sample in the gap ends where the band comes back S.voice.filter(x => x.who!==a.who);
           if(o.length && r3>.65) samplePhrase(g,S,Math.max(t0+bd+2*d,said+.15),{...o[(r5*o.length)|0], free:true},d,-vp);   // a second slice answers once the first has finished
           cur.voice = true; note.push('the band drops to the bar line, a sample in the gap');
         } else { swoosh(g,t0+from*d,(16-from)*d,'reverse',pan,r5); cur.fx = true; note.push('the band drops to the bar line under a reverse swell'); }
