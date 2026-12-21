@@ -1979,8 +1979,8 @@ function wobFx(g,S,inp,out,gain){
   const C = S.wob.fx, bq = (type,f,q,db) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; if(db) b.gain.value = db; g.nodes.push(b); return b; };
   const lfo = (hz,amt,param) => { const o = ctx.createOscillator(), m = gain(amt); o.type = 'sine'; o.frequency.value = hz; o.connect(m); m.connect(param); o.start(); g.lfos.push(o); };
   const lo = bq('lowpass',160,.7), hi = bq('highpass',160,.7), bus = gain(1); inp.connect(lo); lo.connect(out); inp.connect(hi);
-  if(C.char==='body'){ const a = bq('peaking',C.f1,3,9), b = bq('peaking',C.f2,3.5,9), m = gain(.6); hi.connect(a); a.connect(b); b.connect(m); m.connect(bus); }
-  else if(C.char==='phaser'){ let n = hi; for(const f of [420,820,1500,2600]){ const a = bq('allpass',f,.8); lfo(C.rate,1100,a.detune); n.connect(a); n = a; } const d = gain(.6), w = gain(.6); hi.connect(d); d.connect(bus); n.connect(w); w.connect(bus); }
+  if(C.char==='body'){ const a = bq('peaking',C.f1,3,9), b = bq('peaking',C.f2,3.5,9), m = gain(.8); hi.connect(a); a.connect(b); b.connect(m); m.connect(bus); }
+  else if(C.char==='phaser'){ let n = hi; for(const f of [420,820,1500,2600]){ const a = bq('allpass',f,.8); lfo(C.rate,1100,a.detune); n.connect(a); n = a; } const d = gain(.78), w = gain(.78); hi.connect(d); d.connect(bus); n.connect(w); w.connect(bus); }
   else { const dl = ctx.createDelay(.05), fb = gain(.55), tone = bq('lowpass',3200,.7), d = gain(.7), w = gain(.55); dl.delayTime.value = C.ct; lfo(C.rate,C.ct*.2,dl.delayTime);
     hi.connect(dl); dl.connect(tone); tone.connect(fb); fb.connect(dl); hi.connect(d); d.connect(bus); dl.connect(w); w.connect(bus); g.nodes.push(dl); }
   const dry = gain(.65); bus.connect(dry); dry.connect(out);
