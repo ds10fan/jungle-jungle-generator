@@ -732,6 +732,7 @@ function addBridges(S, deg, shape, ladDeg, seed){
 
   // each tape alternates its first bridge with one of these
   let extra = bp(S.beatless ? ['fifths','counter'] : ['fifths','counter','solo']);
+  if(extra==='solo' && S.jungle) extra = 'fifths';   // no drum solo on a jungle tape, where the drums are a break: it gets the sequence
   if(c()<.25) extra = 'drive';
   const order = b()<.5;
   if(extra!=='fifths' && mulberry32(seed ^ 0x7ed55d16)()<.3) extra = 'fifths';   // about half the tapes have a sequence bridge
@@ -1631,7 +1632,7 @@ function trackTurn(S,bar){   // is this bar in a phrase that the sample instrume
 function trackNote(g,S,q,midi,t,dur,vel){
   if(S.tuneMid===undefined){ let sum = 0, n = 0; for(const M of [S.motifs,S.motifsB]) for(const k in M) for(const ev of M[k] || []) if(ev && S.ladder[ev.idx]!==undefined){ sum += S.ladder[ev.idx]; n++; } Object.defineProperty(S,'tuneMid',{value:n ? sum/n : S.ladder[S.ladder.length>>1], enumerable:false}); }   // where the tune lies: the middle of its notes
   const sg = q.sg, own = sg.midi || sg.tune || 0, mid = S.tuneMid, oct = own ? 12*Math.round((mid-own)/12) : 0, rate = (own ? Math.pow(2,(midi-own-oct)/12) : 1)*tuneMul;
-  const s = ctx.createBufferSource(), e = ctx.createGain(), len = Math.min(dur+.12,(sg.b-sg.a)/rate), v = vel*.4*clamp(.2/sg.rms,.5,9);
+  const s = ctx.createBufferSource(), e = ctx.createGain(), len = Math.min(dur+.12,(sg.b-sg.a)/rate), v = vel*.8*clamp(.2/sg.rms,.5,9);   // (twice the level it first had, which the owner found too quiet)
   s.buffer = q.clip.buf; s.playbackRate.value = rate;
   e.gain.setValueAtTime(0,t); e.gain.linearRampToValueAtTime(v,t+.006); e.gain.setTargetAtTime(0,t+Math.max(.03,len-.1),.035);
   s.connect(e); e.connect(g.layers.smp); s.start(t,sg.a,len*rate+.05);
