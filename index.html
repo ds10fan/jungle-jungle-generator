@@ -1102,6 +1102,18 @@ function leadMidi(S,ch,ev){ return ev.midi+(ch.sh || 0); }   // the pitch of a m
 const sour = (ch,m) => ch.pad.some(p => (((m-p)%12)+12)%12===1);
 let focusPick = 0, focus = 'all';   // which layer carries the busy part for these four bars; the others drop to a background role
 
+/* the light machine, for phones: there the reverb, a convolution, was two thirds of the work of the audio thread, and the sound broke up. In its place a network of
+   delays: eight damped combs behind four all-pass stages, mixed to the two sides with different signs. ?light and ?full in the address choose by hand */
+const LIGHT = /[?&]light\b/.test(location.search || '') || (!/[?&]full\b/.test(location.search || '') && matchMedia('(pointer: coarse)').matches);
+function combReverb(rt,cut,lvl){   // rt: seconds to fall by 60 dB; cut: where the damping of the highs begins
+  const inp = ctx.createGain(), out = ctx.createGain(), mg = ctx.createChannelMerger(2), nodes = [inp,out,mg]; inp.channelCount = 1; inp.channelCountMode = 'explicit'; out.gain.value = lvl;
+  let x = inp;
+  for(const t of [.0126,.01,.0077,.0051]){ const sum = ctx.createGain(), d = ctx.createDelay(.05), fb = ctx.createGain(), dry = ctx.createGain(), y = ctx.createGain(); d.delayTime.value = t; fb.gain.value = .5; dry.gain.value = -.5;
+    x.connect(sum); sum.connect(d); d.connect(fb); fb.connect(sum); sum.connect(dry); dry.connect(y); d.connect(y); x = y; nodes.push(sum,d,fb,dry,y); }
+  [.0329,.035,.0376,.04,.0419,.044,.0459,.0477].forEach((t,i) => { const d = ctx.createDelay(.2), f = ctx.createBiquadFilter(), g = ctx.createGain(), l = ctx.createGain(), r = ctx.createGain(); d.delayTime.value = t; f.type = 'highshelf'; f.frequency.value = cut; f.gain.value = -2.5; g.gain.value = Math.pow(10,-3*t/rt);   // a shelf only ever takes away, so the loop cannot grow
+    l.gain.value = i&1 ? -1 : 1; r.gain.value = i&2 ? -1 : 1; x.connect(d); d.connect(f); f.connect(g); g.connect(d); d.connect(l); d.connect(r); l.connect(mg,0,0); r.connect(mg,0,1); nodes.push(d,f,g,l,r); });
+  mg.connect(out); return {in:inp, out, nodes};
+}
 /* ---------- the machine: mix bus → wobbling tape delay → saturation → tone → out ---------- */
 function buildEngine(){
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -1133,11 +1145,13 @@ function buildEngine(){
   e.drop = gain(0); osc('sine',.27).connect(e.drop); e.drop.connect(e.trem.gain);
 
   // reverb: decaying noise that darkens as it fades
-  const len = Math.floor(ctx.sampleRate*3.4), ir = ctx.createBuffer(2,len,ctx.sampleRate);
+  const len = LIGHT ? 1 : Math.floor(ctx.sampleRate*3.4), ir = ctx.createBuffer(2,len,ctx.sampleRate);
   for(let c=0;c<2;c++){ const d = ir.getChannelData(c); let lp = 0;
     for(let i=0;i<len;i++){ const t = i/len, a = .55-.47*t; lp += ((Math.random()*2-1)-lp)*a; d[i] = lp*Math.pow(1-t,2.4)*1.6; } }
-  e.revIn = gain(1); e.rev = ctx.createConvolver(); e.rev.buffer = ir; e.revOut = gain(.5);
-  e.revIn.connect(e.rev); e.rev.connect(e.revOut); e.revOut.connect(e.pre);
+  e.revIn = gain(1); e.revOut = gain(.5);
+  if(LIGHT){ const cr = combReverb(4.5,9000,.1); e.revIn.connect(cr.in); cr.out.connect(e.revOut); }
+  else { e.rev = ctx.createConvolver(); e.rev.buffer = ir; e.revIn.connect(e.rev); e.rev.connect(e.revOut); }
+  e.revOut.connect(e.pre);
 
   // ping-pong echo with a dull feedback path
   e.dlyIn = gain(1); e.dL = ctx.createDelay(4); e.dR = ctx.createDelay(4);
@@ -1213,11 +1227,14 @@ function buildSfx(g,S,gain){
     const pl = pan(-1), pr = pan(1); F.in.connect(hp); hp.connect(dl); dl.connect(pl); pl.connect(out); dl.connect(f1); f1.connect(dr); dr.connect(pr); pr.connect(out); dr.connect(f2); f2.connect(dl); out.connect(E.pre);
     F.set = (P,t) => { const s16 = 60/bpm/4; tgt(dl.delayTime,s16*P.time[0],t); tgt(dr.delayTime,s16*P.time[1],t); tgt(f1.gain,Math.min(.6,P.fb),t); tgt(f2.gain,Math.min(.6,P.fb),t); };
   } else {   // a much longer and darker room than the tape's own reverb
-    if(!E.deepIR){ const len = Math.floor(ctx.sampleRate*7), ir = ctx.createBuffer(2,len,ctx.sampleRate);
+    if(!E.deepIR && !LIGHT){ const len = Math.floor(ctx.sampleRate*7), ir = ctx.createBuffer(2,len,ctx.sampleRate);
       for(let c=0;c<2;c++){ const d = ir.getChannelData(c); let lp = 0; for(let i=0;i<len;i++){ const x = i/len; lp += ((Math.random()*2-1)-lp)*(.4-.34*x); d[i] = lp*Math.pow(1-x,3)*2.2; } }
       E.deepIR = ir; }
-    const hp = ctx.createBiquadFilter(), cv = ctx.createConvolver(), out = gain(.5*vals.rev/60); hp.type = 'highpass'; hp.frequency.value = 300; cv.buffer = E.deepIR; g.nodes.push(hp,cv);
-    F.in.connect(hp); hp.connect(cv); cv.connect(out); out.connect(E.pre); F.wet = out;
+    const hp = ctx.createBiquadFilter(), out = gain(.5*vals.rev/60); hp.type = 'highpass'; hp.frequency.value = 300; g.nodes.push(hp);
+    F.in.connect(hp);
+    if(LIGHT){ const cr = combReverb(9,6500,.07); hp.connect(cr.in); cr.out.connect(out); g.nodes.push(...cr.nodes); }
+    else { const cv = ctx.createConvolver(); cv.buffer = E.deepIR; g.nodes.push(cv); hp.connect(cv); cv.connect(out); }
+    out.connect(E.pre); F.wet = out;
     F.set = (P,t) => { tgt(hp.frequency,200+500*(1-P.depth),t); };
   }
   for(const [k] of LAYERS){ F.send[k] = gain(0); g.layers[k].connect(F.send[k]); F.send[k].connect(F.in); }
@@ -2563,7 +2580,7 @@ function boot(data){
     document.body.appendChild(d);
     let fr = 0, n = 0; const cnt = () => { fr++; requestAnimationFrame(cnt); }; cnt();
     setInterval(() => { if(!ctx) return; const ps = ctx.playbackStats, fps = fr; fr = 0;
-      d.textContent = 't '+ctx.currentTime.toFixed(1)+' '+ctx.state+(playing ? ' playing' : ' stopped')+' · bank '+bankState+' · fps '+fps+(document.hidden ? ' hidden' : '')+' · hush '+(hush ? (hush.paused ? 'paused' : 'on') : 'none')+' · '+'steps '+perf.steps+' late '+perf.late+' · longest stall '+perf.stall+' ms · ahead '+Math.round((.3+slack)*1000)+' ms · '+ctx.sampleRate+' Hz · buffer '+Math.round((ctx.baseLatency || 0)*1000)+' ms, out '+Math.round((ctx.outputLatency || 0)*1000)+' ms · clock '+(clock ? 'worker' : 'page')+(ps ? ' · underruns '+ps.underrunEvents+' ('+Math.round(ps.underrunDuration*1000)+' ms)' : '');
+      d.textContent = (LIGHT ? 'light' : 'full')+' · t '+ctx.currentTime.toFixed(1)+' '+ctx.state+(playing ? ' playing' : ' stopped')+' · bank '+bankState+' · fps '+fps+(document.hidden ? ' hidden' : '')+' · hush '+(hush ? (hush.paused ? 'paused' : 'on') : 'none')+' · '+'steps '+perf.steps+' late '+perf.late+' · longest stall '+perf.stall+' ms · ahead '+Math.round((.3+slack)*1000)+' ms · '+ctx.sampleRate+' Hz · buffer '+Math.round((ctx.baseLatency || 0)*1000)+' ms, out '+Math.round((ctx.outputLatency || 0)*1000)+' ms · clock '+(clock ? 'worker' : 'page')+(ps ? ' · underruns '+ps.underrunEvents+' ('+Math.round(ps.underrunDuration*1000)+' ms)' : '');
       if(window.diagSend && n++%5===0) diagSend(d.textContent); },1000);
   }
 }
