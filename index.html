@@ -261,7 +261,7 @@ const BRIDGE = {
   lift:{name:'key lift', act:{pad:true,lead:true,bass:true,drum:true}},                // full band in a new key
   pedal:{name:'pedal', act:{pad:true,bell:true,bass:true,drum:false}},                 // bass holds the root, chords move over it, bells arpeggiate
   radio:{name:'radio', act:{pad:true,drum:true,lead:false,bass:false}},                // band squeezed into a radio band, found sound talks over it
-  fifths:{name:'falling fifths', act:{pad:true,lead:true,bass:true}},                  // the motive sequenced down a circle of fifths
+  fifths:{name:'sequence', act:{pad:true,lead:true,bass:true}},                        // the motive sequenced on the tape's own chord moved in parallel
   counter:{name:'counterpoint', act:{pad:true,lead:true,bell:true,bass:true,drum:false,chord:false}},   // a fugato: four voices enter one after another with the motive
   solo:{name:'drum solo', act:{pad:false,lead:false,bell:false,bass:true,drum:true,chord:false}},  // drum break over stretto entries of the motive in the bass
   drive:{name:'rhythmic pedal', act:{pad:true,lead:true,bell:true,bass:true}},         // the bass drums on one note under fragments of the melodies in imitation
@@ -788,31 +788,25 @@ function addBridges(S, deg, shape, ladDeg, seed){
   if(mot.length<2) mot = [{pos:0,d:ladDeg[3],len:3.6,vel:.9},{pos:4,d:ladDeg[4],len:1.8,vel:.8},{pos:6,d:ladDeg[5],len:1.8,vel:.8},{pos:8,d:ladDeg[3],len:5.4,vel:.9}];
   S.X = {};
 
-  // 1 a sequence in seventh chords. Three kinds:
-  //   falling fifths inside a plain major or minor key on the tape's keynote;
-  //   falling fifths that are all true fifths and so leave the key (dominant sevenths, or minor sevenths and dominants in pairs), coming home through the dominant or
-  //   through the chord a half step above the keynote;
-  //   a rising 5-6: each new chord reached through its own dominant in first inversion, over a bass that climbs by half steps.
+  // 1 a sequence in the tape's own harmony: its own chord, moved along in parallel. Three kinds:
+  //   down by fifths of the scale: the chord on one degree after another, every note inside the tape's scale;
+  //   bodily by a fixed step (whole tones or minor thirds down, or whole tones up): exactly the same chord each time, wherever that leads, stopping one step short of home;
+  //   up the scale by steps.
+  // No key is borrowed and there are no dominants: nothing here leads anywhere by function, as nothing does in the rest of the tape.
   // The harmonic rhythm changes once on the way. The motive is not simply repeated on every chord: it is ornamented, turned over, played backwards, displaced or thinned,
   // and where the chords come twice as fast it is cut down to its head or played at double speed
   const sq = mulberry32(seed ^ 0x165667b1), sp = a => a[(sq()*a.length)|0], pc12 = x => ((x%12)+12)%12;
-  const minorK = !(S.mode.includes(4) && !S.mode.includes(3)), mF = minorK ? [0,2,3,5,7,8,10] : [0,2,4,5,7,9,11], N = S.secBars, wide = N===16 ? 2 : 1;
-  const MIX = [0,2,4,5,7,9,10], DOR = [0,2,3,5,7,9,10], PHD = [0,1,4,5,7,8,10];
-  const dia = o => { o = ((o%7)+7)%7; const at = k => (mF[(o+k)%7]-mF[o]+12)%12; return {rt:mF[o], b:mF[o], pcs:[0,2,4,6].map(k => (mF[o]+at(k))%12), loc:[0,1,2,3,4,5,6].map(at)}; };   // a seventh chord of the key, and the key as heard from its root
-  const dom = (rt,toMinor,inv) => ({rt:pc12(rt), b:pc12(rt+(inv ? 4 : 0)), pcs:[0,4,7,10].map(x => pc12(rt+x)), loc:toMinor ? PHD : MIX});
-  const m7 = rt => ({rt:pc12(rt), b:pc12(rt), pcs:[0,3,7,10].map(x => pc12(rt+x)), loc:DOR});
-  const sKind = sp(['fifths','fifths','mod','mod','rise']);
+  const N = S.secBars, wide = N===16 ? 2 : 1, D7 = [0,1,2,3,4,5,6];
+  const par = o => ({rt:pc12(deg(o)-root), b:pc12(deg(o)-root), pcs:shape.map(x => pc12(deg(o+x)-root)), loc:D7.map(k => pc12(deg(o+k)-deg(o)))});   // the tape's chord on a degree of its scale, and the scale as heard from there
+  const plane = t => ({rt:pc12(deg(0)-root+t), b:pc12(deg(0)-root+t), pcs:shape.map(x => pc12(deg(x)-root+t)), loc:D7.map(k => pc12(deg(k)-deg(0)))});   // the tape's first chord moved bodily, its scale with it
+  const sKind = sp(['fifths','fifths','plane','plane','rise']);
   let chain, lay, sName;
-  if(sKind==='fifths'){ lay = sp([[2,2,2,2,2,2,4],[2,2,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,2,2]]); chain = lay.map((x,k) => dia(3*k)); sName = 'falling fifths'; }
-  else if(sKind==='mod'){
-    const pairs = sq()<.5; lay = sp(pairs ? [[2,2,2,2,2,2,1,1,1,1],[1,1,1,1,2,2,2,2,2,2],[2,2,2,2,1,1,1,1,1,1,1,1]] : [[2,2,2,2,4,4],[4,4,2,2,2,2],[2,2,2,2,2,2,1,1,1,1]]);
-    const n = lay.length, r0 = (sq()<.5 ? 7 : 1)-5*(n-1);
-    chain = lay.map((x,k) => pairs && (n-1-k)%2===1 ? m7(r0+5*k) : dom(r0+5*k,false,false)); sName = 'falling fifths out of the key';
-  } else {
-    const T = (minorK ? [0,2,3,4,5] : [0,1,2,3,4]).map(dia); chain = [];
-    T.forEach((c,i) => { if(i) chain.push(dom(c.rt+7,c.loc[2]===3,true)); chain.push(c); });
-    lay = sp([[2,2,2,2,2,2,2,1,1],[1,1,2,2,2,2,2,2,2]]); sName = 'rising 5-6';
-  }
+  if(sKind==='fifths'){ lay = sp([[2,2,2,2,2,2,4],[2,2,1,1,1,1,1,1,1,1,1,1,1,1],[1,1,1,1,1,1,1,1,1,1,1,1,2,2]]); chain = lay.map((x,k) => par(3*k)); sName = 'chords falling by fifths of the scale'; }
+  else if(sKind==='plane'){
+    lay = sp([[2,2,2,2,2,2,1,1,1,1],[1,1,1,1,2,2,2,2,2,2],[2,2,2,2,4,4],[4,4,2,2,2,2]]);
+    const t = sp([-2,-2,-3,2]), n = lay.length;
+    chain = lay.map((x,k) => plane(t*(k-n))); sName = 'parallel chords '+({'-2':'falling by whole tones', '-3':'falling by minor thirds', '2':'rising by whole tones'})[t];
+  } else { lay = sp([[2,2,2,2,2,2,2,1,1],[1,1,2,2,2,2,2,2,2]]); chain = lay.map((x,k) => par(k)); sName = 'chords climbing the scale'; }
   const QUAL = {'4,7,10':'7', '3,7,10':'m7', '4,7,11':'maj7', '3,6,10':'m7b5', '3,7,11':'m(maj7)', '4,8,11':'maj7#5', '3,6,9':'dim7'};
   const mkc = c => {
     const pad = openUp(c.pcs.map(p => { let m = root+p; while(m>root+8) m -= 12; return m; }),root+30);
@@ -858,12 +852,12 @@ function addBridges(S, deg, shape, ladDeg, seed){
   S.X.fifths = {chords:chain.map(mkc), cb:1, lead:fl, bassPat:fb, grid, start:segStart, name:sName,
     desc:sName+': '+chain.map(c => mkc(c).name).join(' - ')+'. From chord '+(turn+1)+' the chords come '+(lay[turn]<lay[0] ? 'faster' : 'slower')+'. The motive: '+[...new Set(used)].map(v => ({plain:'as it is', ornament:'ornamented', invert:'upside down', reverse:'backwards', displace:'with a note thrown up an octave', thin:'thinned out', dimin:'at double speed', head:'cut to its head', headInv:'its head upside down', held:'one held note'})[v]).join(', ')};
 
-  // 2 counterpoint: a fugato. There is one subject, the tape's motive, and four voices enter with it a bar apart: lead, bells, the pads as a single line, and the bass,
+  // 2 counterpoint: four bars of fugato (no stretto and no cadence: the next section is the arrival). There is one subject, the tape's motive, and four voices enter with it a bar apart: lead, bells, the pads as a single line, and the bass,
   // alternately on the keynote and a fifth (or fourth) away. A voice that has stated the subject goes on under the next entry with a countersubject, and after
   // that with held notes; both are chosen by the real intervals against what is sounding. After the four entries comes a stretto: the subject entering every half bar, at the interval at which it clashes least
   // with itself. A bar of cadence closes it. A sixteen-bar section does all of this again with the subject upside down
   const sh = (ladDeg[0]>=14 ? -7 : 7) - 7*S.bellOct/12;
-  const NB = S.secBars, ORDER = ['lead','bell','pad','bass'], FV = {}; for(const v of ORDER) FV[v] = new Array(NB*16).fill(null);
+  const NB = 4, ORDER = ['lead','bell','pad','bass'], FV = {}; for(const v of ORDER) FV[v] = new Array(NB*16).fill(null);   // four bars: one entry in each
   const meanOf = (m,off) => m.reduce((a,e) => a+deg(e.d+off),0)/m.length, leadMean = clamp(meanOf(mot,0),62,84), TARGET = {lead:leadMean, bell:leadMean>72 ? leadMean-9 : leadMean+7, pad:62, bass:43};
   const OCT = [-6,-5,-4,-3,-2,-1,0,1,2,3,4,5];   // a voice answers in its own register, however far away the entry it answers
   const nearTo = (list,t) => list.reduce((a,b) => Math.abs(deg(b)-t)<Math.abs(deg(a)-t) ? b : a);
@@ -893,16 +887,10 @@ function addBridges(S, deg, shape, ladDeg, seed){
     const ans = bend(m,3)<bend(m,4) ? 3 : 4;   // the answer: a fifth up, or a fourth where that keeps the subject's shape better in this scale
     ORDER.forEach((v,i) => { const off = i ? fit(m,i%2 ? ans : 0,TARGET[v]) : 0, at = (b0+i)*16;   // the four entries
       state(v,at,m,off,1); if(i>=1) counterTo(ORDER[i-1],at,m,off); if(i>=2) holdTo(ORDER[i-2],at,m,off); });
-    const dl = [4,0,2,5,3].reduce((a,b) => clash(m,b)<clash(m,a) ? b : a);
-    for(let i=0;i<5;i++){ const v = ORDER[i%4]; state(v,(b0+4)*16+i*8,m,fit(m,(i*dl)%7,TARGET[v]),.95); }   // the stretto
-    const at = (b0+7)*16, on = (cls,t) => deg(nearTo(OCT.map(k => cls+7*k),t));
-    place('lead',at,[{pos:0, midi:on(0,TARGET.lead), len:13, vel:.8}]); place('bell',at,[{pos:0, midi:on(2,TARGET.bell), len:13, vel:.7}]);
-    place('pad',at,[{pos:0, midi:on(4,TARGET.pad), len:13, vel:.7}]); place('bass',at,[{pos:0, midi:on(0,TARGET.bass), len:13, vel:.9}]);
-    return [dl,ans]; };
+    return [0,ans]; };
   const subj = mot.map(e => { let dd = e.d; while(dd-mot[0].d>6) dd -= 7; while(dd-mot[0].d<-5) dd += 7; return {...e, d:dd}; });   // the subject: the motive with any octave leaps folded in, so that it can be sung in every voice
   const [dl1,ans1] = fugato(subj,0);
-  if(NB===16) fugato(subj.map(e => ({...e, d:2*subj[0].d-e.d})),8);
-  S.X.counter = {chords:[chordOn(0)], cb:NB, v:FV, desc:'a fugato on the tape\'s motive: lead, bells, pads and bass enter a bar apart, on the keynote and a '+(ans1===3 ? 'fourth' : 'fifth')+' away, each going on with notes chosen to sound well against the others; then a stretto at the '+({0:'octave',4:'fifth',2:'third',5:'sixth',3:'fourth'})[dl1]+', every half bar'+(NB===16 ? '; then the same with the subject upside down' : '')};
+  S.X.counter = {chords:[chordOn(0)], cb:NB, v:FV, desc:'four bars of fugato on the tape\'s motive: lead, bells, pads and bass enter a bar apart, on the keynote and a '+(ans1===3 ? 'fourth' : 'fifth')+' away, each going on with notes chosen to sound well against the others'};
 
   // 3 drum solo: an eight-bar break over stretto entries of the motive in the bass. Three bars are grooves made for the tape, four are drawn from a stock of
   // solo patterns, and the last is a snare roll into falling toms
@@ -2021,6 +2009,7 @@ function planBlock(i){
   }
   return arrPlan[i];
 }
+const SHORTX = ['drift','counter'];   // the bridges that last four bars whatever the length of a section
 const inB = sec => sec==='B' || sec==='BA';   // B into A is B's chords and tune
 /* which section a bar belongs to. hopeful: before the recordings have loaded, assume they will */
 function sectionAt(bar,hopeful){
@@ -2029,8 +2018,10 @@ function sectionAt(bar,hopeful){
   if(mb>=S.endBars+S.outro) return {si:-2, sec:'E', X:'', sb:0, mb};                                   // after the end
   if(mb>=S.endBars) return {si:S.endBars/S.secBars, sec:'O', X:'', sb:mb-S.endBars, mb};               // the outro: A's material once more
   const si = Math.floor(mb/S.secBars), sec = si===S.baAt ? 'BA' : S.macro[si%S.macro.length], X0 = sec==='X' ? S.bridges[Math.floor(si/S.macro.length)%S.bridges.length] : '';
-  const missing = hopeful && bankState!=='ready' ? false : (X0==='sampler' && !kitOK) || (X0==='collage' && !(ownBank || bank).length);
-  return {si, sec, X:missing ? S.bridge : X0, sb:mb%S.secBars, mb};
+  const missing = hopeful && bankState!=='ready' ? false : (X0==='sampler' && !kitOK) || (X0==='collage' && !(ownBank || bank).length), X = missing ? S.bridge : X0, sb = mb%S.secBars;
+  if(SHORTX.includes(X)){ const pre = S.secBars-4, prev = si-1===S.baAt ? 'BA' : S.macro[(si-1+S.macro.length)%S.macro.length];   // drift and counterpoint are four bars long, the last four of their place; until then the section before goes on
+    return sb<pre ? {si, sec:prev==='X' ? 'A' : prev, X:'', sb, mb, end:sb===pre-1, ext:true} : {si, sec, X, sb:sb-pre, mb, end:sb===S.secBars-1}; }
+  return {si, sec, X, sb, mb};
 }
 /* what plays in a bar: the plan, as a bridge overrides it and as the listener's holds add to it; and which one layer carries the busy part */
 function stateAt(bar,hopeful){
@@ -2141,7 +2132,7 @@ function scheduleStep(n,t0){
     // swell in the gap, a drum fill under a riser, a filter closing under a reverse swell, or a stutter with the band gated. The downbeat then lands with a thump or a
     // falling swoosh as layers, section and patterns change. Where the plan changes nothing by itself, the patterns (drums, bells, acid, wobble) move on instead.
     cur.fx = false; cur.voice = false;
-    const J = g.junc || (g.junc = {land:null, rot:0}), secEnd = sb===S.secBars-1, own = t0>=g.hold;
+    const J = g.junc || (g.junc = {land:null, rot:0}), secEnd = SA.end!==undefined ? SA.end : sb===S.secBars-1, own = t0>=g.hold;
     let fillKind = -1, closing = '';
     if(J.land && bar>0){
       const L = J.land; J.land = null; cur.fx = true;
@@ -2301,7 +2292,7 @@ function tick(){
     if(pendingBar!==null && step%16===0){ step = pendingBar*16; pendingBar = null; pendingSec = null; }
     if(pendingSong && step%16===0){ const S = pendingSong, snd = pendingSounds; pendingSong = null; pendingSounds = false; if(snd) disposeGraph(G); adopt(S); if(snd){ G = buildSongGraph(song); applyVals(.05); } }   // a changed part takes over on the bar line
    // a change of instrument: the tape's sounds are built again, on the bar line
-    if(pendingSec!==null && step%16===0){ step = (song.intro+pendingSec*song.secBars)*16; pendingSec = null; }
+    if(pendingSec!==null && step%16===0){ const k = secTag(pendingSec); step = (song.intro+pendingSec*song.secBars+(k[0]==='X' && SHORTX.includes(k.slice(2)) ? song.secBars-4 : 0))*16; pendingSec = null; }   // a jump to a four-bar bridge lands on the bridge itself
     if(ending) break;
     if(step>=(song.intro+song.endBars+song.outro-1)*16+song.cut){ endSong(nextTime); break; }
     perf.steps++; if(nextTime<ctx.currentTime) perf.late++;
@@ -2562,7 +2553,7 @@ function paintPlan(bar){
   let h = '<thead><tr><th scope="col">From bar</th>';
   for(let i=0;i<cols;i++) h += '<th scope="col"'+at(i)+' class="'+pend(i).trim()+'"><button type="button" class="seek" aria-label="Go to bar '+(i*4+1)+'">'+(i*4+1)+'</button></th>';
   h += '</tr></thead><tbody><tr><th scope="row">Section</th>';
-  for(let i=0;i<cols;){ const a = sectionAt(i*4,true); let n = 1; while(i+n<cols && sectionAt((i+n)*4,true).si===a.si) n++; const nm = a.sec==='X' ? bridgeName(a.X) : a.sec==='BA' ? 'B into A' : a.sec==='A2' ? "A'" : a.sec==='I' ? 'intro' : a.sec==='O' ? 'outro' : a.sec==='E' ? 'end' : a.sec; h += '<td class="sec" data-bar="'+i*4+'" colspan="'+n+'" title="'+nm+'">'+nm+'</td>'; i += n; }
+  for(let i=0;i<cols;){ const a = sectionAt(i*4,true); let n = 1; while(i+n<cols && sectionAt((i+n)*4,true).si===a.si && sectionAt((i+n)*4,true).sec===a.sec) n++; const nm = a.sec==='X' ? bridgeName(a.X) : a.sec==='BA' ? 'B into A' : a.sec==='A2' ? "A'" : a.sec==='I' ? 'intro' : a.sec==='O' ? 'outro' : a.sec==='E' ? 'end' : a.sec; h += '<td class="sec" data-bar="'+i*4+'" colspan="'+n+'" title="'+nm+'">'+nm+'</td>'; i += n; }
   h += '</tr>';
   const sts = Array.from({length:cols}, (x,i) => stateAt(i*4,true));
   for(const k of MUSIC){
@@ -2601,7 +2592,7 @@ $('planReset').addEventListener('click', () => { ovr = {}; paintPlan(playing ? l
 function paintForm(bar){   // the whole song, section by section
   const S = song, n = S.endBars/S.secBars, mb = bar-S.intro, at = !playing || mb<0 ? -1 : mb>=S.endBars ? n : Math.floor(mb/S.secBars), b = (on,t) => on ? '<strong>'+t+'</strong>' : t;
   let h = S.intro ? b(playing && mb<0,'Intro')+' ('+S.intro+' bars: '+({note:'one held note', sample:'the sample alone', stabs:'the first chord struck once a bar'})[S.introKind]+') → ' : S.introKind==='pickup' ? 'a drum fill → ' : '';
-  for(let a=0;a<n;a++) h += (a ? ' → ' : '')+b(a===at,SEC_LABEL(secTag(a)));
+  for(let a=0;a<n;a++){ const k = secTag(a), short = k[0]==='X' && SHORTX.includes(k.slice(2)); h += (a ? ' → ' : '')+b(a===at,short ? SEC_LABEL(secTag(a-1))+' goes on, then '+SEC_LABEL(k)+' (4 bars)' : SEC_LABEL(k)); }
   $('form').innerHTML = h+' → '+b(at===n,'Outro')+' ('+S.outro+' bars: '+({cut:'note-off in mid-bar', loop:'two bars go round, then the first chord', fade:'fades away', break:'the drums alone, then a last hit', echo:'thrown into the echo', bookend:'ends as it began'})[S.outroKind]+'). Sections are '+S.secBars+' bars each; '+(S.intro+S.endBars+S.outro)+' bars in all.';
 }
 function logLine(text){ const box = $('log'), li = document.createElement('li'); li.textContent = text; if(box.prepend) box.prepend(li); while(box.children.length>14) box.lastChild.remove(); }
