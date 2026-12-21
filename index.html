@@ -49,6 +49,7 @@ strong{font-weight:700}
 .code{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted)}
 .code select{font:inherit;font-size:15px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
 .code input{font:15px var(--mono);text-transform:uppercase;width:92px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+.code input[type=checkbox]{width:auto;padding:0;margin-right:6px}
 #vu{grid-column:1/-1;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px 12px}
 #vu .m{display:flex;flex-direction:column;gap:3px;min-width:0}
 #vu .mn{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -150,7 +151,7 @@ strong{font-weight:700}
       <button class="btn" id="newTape" type="button">New tape</button>
       <button class="btn" id="radio" type="button" aria-pressed="false">Radio: off</button>
       <span id="radioLeft" class="muted"></span>
-      <label class="code" for="kind">New tapes <select id="kind"><option value="any">any kind</option><option value="jungle">only jungle</option><option value="atmos">only atmospheric jungle</option></select></label>
+      <label class="code" for="downtempo"><input type="checkbox" id="downtempo"> include downtempo</label>
       <label class="code" for="code">Tape code <input id="code" type="text" maxlength="6" autocomplete="off" spellcheck="false"></label>
     </div>
     <div id="vu" role="group" aria-label="Level of each layer"></div>
@@ -2408,10 +2409,10 @@ function loadTape(n, keepTempo, keepMods){
   if(location.hash !== h){ try{ history.replaceState(null,'',h); }catch(_){ location.hash = h; } }
   if(playing){ restartSong(); applyVals(.2); }
 }
-let tapeKind = 'any';   // which tapes New tape and the radio take: any, only jungle, or only atmospheric jungle
+let downtempo = false;   // New tape and the radio take jungle tapes (atmospheric jungle among them); with the box ticked, the downtempo tapes as well
 function newTape(){   // four-character codes
   let n = 0;
-  for(let i=0;i<400;i++){ n = 46656+Math.floor(Math.random()*1632960); if(tapeKind==='any') break; const T = makeSong(n); if(tapeKind==='jungle' ? T.jungle : T.atmos) break; }
+  for(let i=0;i<400;i++){ n = 46656+Math.floor(Math.random()*1632960); if(downtempo || makeSong(n).jungle) break; }
   loadTape(n);
 }
 function showTraits(){
@@ -2451,8 +2452,7 @@ function setLayer(k,on){   // a layer plays, or is kept out
 $('play').addEventListener('click', () => playing ? stop() : play());
 $('newTape').addEventListener('click', newTape);
 function paintRadio(){ $('radio').setAttribute('aria-pressed', String(radio)); $('radio').textContent = radio ? 'Radio: on' : 'Radio: off'; if(!radio) $('radioLeft').textContent = ''; }
-const fitsKind = S => tapeKind==='any' || (tapeKind==='jungle' ? S.jungle : S.atmos);
-$('kind').addEventListener('change', () => { tapeKind = $('kind').value; if(song && !fitsKind(song)) newTape(); });   // choosing a kind moves on from a tape that is not of it
+$('downtempo').addEventListener('change', () => { downtempo = !!$('downtempo').checked; if(song && !downtempo && !song.jungle) newTape(); });   // unticked, it moves on from a downtempo tape
 $('radio').addEventListener('click', () => { radio = !radio; if(radio && ctx) radioAt = ctx.currentTime+RADIO; paintRadio(); });
 $('code').addEventListener('keydown', ev => {
   if(ev.key!=='Enter') return;
@@ -2631,9 +2631,8 @@ function boot(data){
   if(data && data.enabled) Object.assign(enabled,data.enabled);
   if(data && data.forced) Object.assign(forced,data.forced);
   if(data && data.radio) radio = true;
-  if(data && (data.tapeKind || data.onlyJungle)) tapeKind = data.tapeKind || 'jungle';
-  if(!OPT.atmos){ $('kind').querySelector('[value="atmos"]')?.remove(); if(tapeKind==='atmos') tapeKind = 'any'; }
-  $('kind').value = tapeKind; paintRadio();
+  if(data && data.downtempo) downtempo = true;
+  $('downtempo').checked = downtempo; paintRadio();
   const m = /^#tape-([0-9a-z]+)$/i.exec(location.hash);
   if(data && data.mods) for(const k in mods) mods[k] = data.mods[k]|0;
   if(data && data.ovr && typeof data.ovr==='object') for(const k in data.ovr) if(/^\d+:[a-z]+$/.test(k)) ovr[k] = data.ovr[k]&3;
@@ -2650,7 +2649,7 @@ function boot(data){
       if(window.diagSend && n++%5===0) diagSend(d.textContent); },1000);
   }
 }
-window.claude?.hot?.snapshot?.(() => ({seed, bpm, vals:{...vals}, enabled:{...enabled}, forced:{...forced}, radio, tapeKind, mods:{...mods}, ovr:{...ovr}}));
+window.claude?.hot?.snapshot?.(() => ({seed, bpm, vals:{...vals}, enabled:{...enabled}, forced:{...forced}, radio, downtempo, mods:{...mods}, ovr:{...ovr}}));
 if(window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
 </script>
 </body>
