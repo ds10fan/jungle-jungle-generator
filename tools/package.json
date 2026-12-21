@@ -1,0 +1,7 @@
+{
+  "name": "daylight-reels-tools",
+  "private": true,
+  "description": "Checks for Daylight Reels. Only junccheck.js needs the dependency.",
+  "scripts": { "check": "sh check.sh" },
+  "dependencies": { "node-web-audio-api": "^2.3.0" }
+}
