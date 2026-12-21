@@ -15,7 +15,7 @@ const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
 const $ = id => document.getElementById(id);
 /* Two recent additions are kept behind switches, so that either can be taken out again by setting it to false. With a switch off, every tape is exactly what it was
    before the addition: atmos, the atmospheric-jungle tapes (one in ten) and their entry under New tapes; mid, the distorted mid-range bass that replaces half the acid lines */
-const OPT = {atmos:true, mid:true};
+const OPT = {atmos:true, mid:true, acid:false, flute:false};   // acid: the 303-style line as a third voice; flute: the flute as a lead. Both switched off at the owner's wish; the code is kept
 const NOTE = ['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
 /* a tape's scale: seven notes picked at random. It always holds the notes its harmony needs, between two and four half steps,
    no gap wider than a minor third and never three half steps in a row */
@@ -342,7 +342,7 @@ function makeSong(seed,M){
   S.padKind = qp(['analog','organ','glass','felt','strings']);              // 2 pad instrument
   S.padRhythm = qp(['held','held','pulse','swell','stab']);                // 3 how the chords are played
   S.padPulse = qp([[0,6,12],[0,8],[0,4,8,12],[0,3,6,10,12],[0,10]]);
-  S.leadKind = qp(['synth','flute','pluck','whistle','reed']);             // 4 lead instrument
+  S.leadKind = qp(['synth','flute','pluck','whistle','reed']); if(S.leadKind==='flute' && !OPT.flute) S.leadKind = 'reed';   // (a tape that drew the flute gets the reed)             // 4 lead instrument
   S.bellKind = qp(['music box','mallet','glass','kalimba']);               // 5 bell instrument
   S.bassKind = qp(['sub','pluck','octave','fuzz']);                        // 6 bass instrument
   S.groove = qp(['boom-bap','broken','steady','shuffle','beatless']);      // 7 groove
@@ -472,7 +472,7 @@ function makeSong(seed,M){
   S.lp = {mode:lmode, rate:.22+lq()*.7, depth:lmode==='vibrato' ? 18+lq()*24 : 6+lq()*8, rate2:.07+lq()*.2, drift:lmode==='unison' ? 9+lq()*12 : 3+lq()*4, spread:6+lq()*9, scoop:lpk([-70,-45,-30,35]), shadow:lpk([702,-1200,1200])+4, vib:(1.8+lq()*1)*(lmode==='vibrato' ? 1.3 : 1), vibR:.9+lq()*.25};
   // the third voice: bells, or on some tapes a distorted acid line or wobble bass instead
   const aq = mulberry32(seed ^ 0x6d2b79f5);
-  const ai = (aq()*8)|0; S.alt = ['bell','bell','bell','acid','acid','wobble','wobble','wobble'][ai]; if(OPT.mid && ai===4) S.alt = 'mid'; if(atm) S.alt = 'bell';
+  const ai = (aq()*8)|0; S.alt = ['bell','bell','bell','acid','acid','wobble','wobble','wobble'][ai]; if(OPT.mid && ai===4) S.alt = 'mid'; if(S.alt==='acid' && !OPT.acid) S.alt = ai===3 ? 'bell' : 'wobble'; if(atm) S.alt = 'bell';   // (without the acid line, its tapes get bells, or the mid bass or a wobble)
   const mq = mulberry32(seed ^ 0x2b992ddf);   // the mid-range bass: which bass sample, how hot, where its filter sits and how it moves, how hard the second distortion is driven
   S.mid = {smp:['ub1','ub2','ub3','ub4','ub5','ub6','ub7','mbass','pbass'][(mq()*9)|0], hot:5+mq()*6, cut:520+mq()*900, q:1.4+mq()*2.6, rate:.1+mq()*.4, drive:3+mq()*4, oct:mq()<.5 ? 12 : 24};
   S.acid = {wave:aq()<.6 ? 'sawtooth' : 'square', cut:260+aq()*420, env:2.4+aq()*2.4, q:8+aq()*9, decay:.07+aq()*.12, drive:3.2+aq()*.8,
@@ -514,7 +514,7 @@ function makeSong(seed,M){
     if(S.outroKind!=='cut') S.cut = S.outroKind==='echo' ? 8 : 15; }   // only the plain ending stops at a random sixteenth; the others have their own moment
   { const sq = mulberry32(seed ^ 0x9b05688c), spot = () => ({from:((sq()*3)|0)*S.secBars/4, len:S.secBars/2}); S.featPickB = sq(); S.smpPlan = {A:spot(), B:spot()}; }
   // ---- the listener's changes, part by part. "Another" steps through the others in an order of the tape's own; a rewritten part draws from a stream of its own
-  if(M.lead){ const LK = ['synth','flute','pluck','whistle','reed','choir'], k = LK[(LK.indexOf(S.lv.mode==='always' ? 'choir' : S.leadKind)+M.lead)%LK.length];   // lead: the five instruments and the choir, in turn
+  if(M.lead){ const LK = ['synth',...(OPT.flute ? ['flute'] : []),'pluck','whistle','reed','choir'], k = LK[(LK.indexOf(S.lv.mode==='always' ? 'choir' : S.leadKind)+M.lead)%LK.length];   // lead: the five instruments and the choir, in turn
     if(k==='choir') S.lv.mode = 'always'; else { if(S.lv.mode==='always') S.lv.mode = 'none'; S.leadKind = k; }
     if(S.introVoice==='lead' && LEADK[S.leadKind].sus===0) S.introVoice = 'pad'; }
   if(M.padK) setPad(other(['analog','organ','glass','felt','strings'],S.padKind,M.padK,0x68e31da4));
@@ -528,7 +528,7 @@ function makeSong(seed,M){
   if(M.chdK){ const FAM = ['strum','held','u1','u2','u3','u4'];   // recorded chords: another set of recordings; on a tape built on one recording, another recording of the same chord
     if(S.chd.fix>=0){ const same = CHORDS.map((c,i) => i).filter(i => CHORDS[i][3].join()===CHORDS[S.chd.fix][3].join()); S.chd.fix = same[(same.indexOf(S.chd.fix)+M.chdK)%same.length]; }
     else S.chd.fam = FAM[(FAM.indexOf(S.chd.fam)+M.chdK)%FAM.length]; }
-  if(M.alt){ const V = [...['music box','mallet','glass','kalimba'].map(k => 'bell:'+k),'acid:',...(OPT.mid ? ['mid:'] : []),...['classic','reese','vowel','growl','fold','nasal'].map(k => 'wobble:'+k)];   // third voice: the four bells, the acid line, the mid bass, the six wobbles
+  if(M.alt){ const V = [...['music box','mallet','glass','kalimba'].map(k => 'bell:'+k),...(OPT.acid ? ['acid:'] : []),...(OPT.mid ? ['mid:'] : []),...['classic','reese','vowel','growl','fold','nasal'].map(k => 'wobble:'+k)];   // third voice: the four bells, the acid line, the mid bass, the six wobbles
     const v = other(V,S.alt+':'+(S.alt==='bell' ? S.bellKind : S.alt==='wobble' ? S.wob.kind : ''),M.alt,0x1b56c4e9).split(':'); S.alt = v[0]; if(v[0]==='bell') setBell(v[1]); if(v[0]==='wobble') S.wob.kind = v[1]; }
   if(M.altP){ const q = strm(0x41c64e6d,M.altP), pk = a => a[(q()*a.length)|0];   // third voice: the bells' cycle, the acid line's steps, the wobble's notes and rates
     S.bellEvery = pk([2,3,4]); S.bellSeq = Array.from({length:pk([3,4,5,6,7])}, () => q()<.3 ? null : (q()*5)|0); if(S.bellSeq.every(v => v===null)) S.bellSeq[0] = 0; S.bellEveryB = S.bellEvery===3 ? pk([2,4]) : 3;
