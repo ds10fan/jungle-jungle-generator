@@ -72,6 +72,7 @@ When a change is meant to leave tapes alone, prove it: compare `makeSong(seed)` 
 - **Sample instrument** (`trackPick`, layer `smp`): a pool slice the listener makes an instrument. `trackTurn` gives each eight-bar phrase to it or to the lead (about half each, by tape code); `trackNote` plays the tune with the slice, moved by whole octaves. It exists only when the listener makes it.
 - **Light machine** (`LIGHT`): on touch devices, or with `?light` (`?full` for the opposite), `combReverb` (a delay network) replaces both convolution reverbs. The convolution was about two thirds of the audio thread's work and caused underruns on a phone.
 - **Bridges.** The sequence bridge (`S.X.fifths`) moves the tape's own chord in parallel (by fifths of the scale, bodily by a fixed step, or up the scale); it has no borrowed key and no dominants. Drift and counterpoint (`SHORTX`) last four bars, the last four of their section's place; `sectionAt` gives the bars before them to the section before (`ext`).
+- **Mid bass and 808.** The mid bass (`S.alt==='mid'`, `buildMid`, `midNote`) is two detuned saws through a moving 24 dB low-pass (tempo-synced LFO, a shape per note, a rise or fall in every fourth bar), distortion after it. `S.bassKind==='808'` (`bass808`) is a sine with a falling start, one note at a time. On half the mid-bass tapes (`S.mid.dbl`) the mid bass plays the bass line's notes over the 808 (`g.midDbl` in `bassNote`); while the bass rests it puts an 808 under its own notes.
 - **Harmony styles** `S.harm`: `modal`, `plane` (parallel chords), `slip` (one chord slipped into another key), `fixed` (one recorded chord moved along the scale). Scales are seven random notes with constraints (`makeScale`).
 - **Tunes.** A one-bar cell (`motif`), developed into two bars, then a phrase of four to eight bars (`phrase`: sentence, period, arch, six, four).
 - **Levels.** Each layer in each four-bar block plays at 0 none, 1 light, 2 normal, 3 busy. The plan gives the full part (3) to one melodic layer at a time; the listener can override any square (`ovr`).
@@ -101,4 +102,4 @@ The artifact is `index.html` plus its own files under `samples/`. Publishing rep
 - Two chords inside one bar is not supported outside the sequence bridge (the chord grid is whole bars).
 - "tighten up" has no kick labels, so nothing can lock to its kicks.
 - The atmospheric-jungle style was built from a written guide; the video the owner linked could not be read.
-- The mid-bass level was matched to the acid line by measurement only.
+- The mid bass and the 808 were built from written recipes and set by level and spectrum measurements only.
