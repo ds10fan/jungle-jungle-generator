@@ -504,6 +504,14 @@ function makeSong(seed,M){
     for(let a=1;a<nSec-1;a++) if(mc[a%mc.length]==='X' && mc[(a-1)%mc.length]==='B' && ['A','A2'].includes(mc[(a+1)%mc.length])) spots.push(a);
     const u = bq(), v = bq(); S.baAt = spots.length && u<.5 ? spots[(v*spots.length)|0] : -1; }
   // the tape's two samples, one for A and one for B: each has its stretch of bars inside its section, half the section long, the same every time round
+  // how the tape begins and how it ends, each one of several ways
+  { const eq = mulberry32(seed ^ 0xd1310ba6), u = eq(), v = eq(), w = eq(), hasBrk = S.drums.brk!=='none' && !S.beatless;
+    S.introKind = atm ? 'note' : u<.3 ? 'none' : u<.45 ? 'pickup' : u<.65 ? 'note' : u<.85 ? 'sample' : 'stabs';
+    S.intro = S.introKind==='none' || S.introKind==='pickup' ? 0 : S.introKind!=='sample' && v<.35 ? 8 : 4;
+    if(S.introKind==='stabs') S.introVoice = 'pad';
+    const kinds = ['cut','cut','loop','loop','fade','echo','echo'].concat(hasBrk ? ['break','break'] : [], S.intro ? ['bookend'] : []);
+    S.outroKind = kinds[(w*kinds.length)|0]; S.outro = S.outroKind==='loop' || S.outroKind==='fade' ? 8 : 4;
+    if(S.outroKind!=='cut') S.cut = S.outroKind==='echo' ? 8 : 15; }   // only the plain ending stops at a random sixteenth; the others have their own moment
   { const sq = mulberry32(seed ^ 0x9b05688c), spot = () => ({from:((sq()*3)|0)*S.secBars/4, len:S.secBars/2}); S.featPickB = sq(); S.smpPlan = {A:spot(), B:spot()}; }
   // ---- the listener's changes, part by part. "Another" steps through the others in an order of the tape's own; a rewritten part draws from a stream of its own
   if(M.lead){ const LK = ['synth','flute','pluck','whistle','reed','choir'], k = LK[(LK.indexOf(S.lv.mode==='always' ? 'choir' : S.leadKind)+M.lead)%LK.length];   // lead: the five instruments and the choir, in turn
@@ -1803,7 +1811,8 @@ function sectionAt(bar,hopeful){
 /* what plays in a bar: the plan, as a bridge overrides it and as the listener's holds add to it; and which one layer carries the busy part */
 function stateAt(bar,hopeful){
   const S = song, {sec, X} = sectionAt(bar,hopeful), isX = sec==='X', P = planBlock(bar>>2);
-  if(sec==='I') return {sec, X, cur:{[S.introVoice]:true}, focus:'rest', breakdown:false, dl:0, rest:false, lv:{[S.introVoice]:2}};
+  if(sec==='I') return S.introKind==='sample' ? {sec, X, cur:{}, focus:'rest', breakdown:false, dl:0, rest:false, lv:{}} : {sec, X, cur:{[S.introVoice]:true}, focus:'rest', breakdown:false, dl:0, rest:false, lv:{[S.introVoice]:2}};
+  if(sec==='O' && S.outroKind==='break'){ const on = sectionAt(bar).sb<S.outro-2 && enabled.drum; return {sec, X, cur:on ? {drum:true} : {}, focus:'rest', breakdown:false, dl:on ? 3 : 0, rest:false, lv:on ? {drum:3} : {}}; }   // the break alone, then the last hit
   if(sec==='E') return {sec, X, cur:{}, focus:'rest', breakdown:false, dl:0, rest:false, lv:{}};
   const c = isX ? Object.assign({...P.act}, BRIDGE[X].act) : {...P.act};
   if(S.beatless) c.drum = false;
@@ -1851,18 +1860,31 @@ function announce(g,S,who,bar,t0,d,x){
 }
 /* an intro: one note, held for four bars. It is the note the tune will start on, on the pads or on the lead.
    In its last bar the layers that open A announce themselves under a riser, and A lands with a thump */
+/* the ways a tape begins, besides straight in: one held note; A's sample alone, and once more an octave down; the first chord struck once a bar with its own
+   echoes; and, with no intro bars at all, a drum fill before bar 1 (leadIn). Each of the first three is also what a tape that ends as it began ends on */
+function introNote(g,S,t0,dur){
+  const e0 = S.motifs.A.find(Boolean), m0 = (e0 ? e0.midi : S.ladder[3])+(S.chords[0].sh || 0);
+  if(S.introVoice==='pad'){ let m = m0; while(m>72) m -= 12; padNote(g,S,m,t0,dur*.97,dur*.45,1.2,2); padNote(g,S,m-12,t0,dur*.97,dur*.6,1.2,1.2); }   // the note and its lower octave, swelling
+  else leadNote(g,S,m0,t0+.02,dur*.96,.75);
+}
+function introSample(g,S,t0,low){ const q = tapeSamples(S).A; if(!q) return false; const k = padRate(q)*(low ? .5 : 1); chop(g,q,t0,(q.sg.b-q.sg.a)/k,k,low ? .8 : 1,0); return true; }
+function introStab(g,S,t0,d,vel){ const c = S.chords[0]; [0,3,6,9].forEach((o,i) => c.pad.forEach((m,j) => padNote(g,S,m,t0+o*d+j*.012,d*1.2,.006,.35,1.3*vel*Math.pow(.5,i)))); }   // the chord, and three echoes of it a dotted eighth apart
+function leadIn(g,S,t0,d){   // a bar before bar 1: a snare roll that grows into toms; on a tape without drums, a riser
+  if(S.beatless || !enabled.drum){ swoosh(g,t0,16*d,'rise',0,.5); return 'a riser leads in'; }
+  for(let i=0;i<6;i++) snare(g,S,t0+i*2*d,.22+.07*i); [1,1,2,3].forEach((tm,i) => tom(g,S,t0+(12+i)*d,tm));
+  return 'a drum fill leads in';
+}
 function introStep(g,S,s,bar,t0,d){
   if(s) return;
-  const I = S.intro, note = [], bd = 16*d, e0 = S.motifs.A.find(Boolean), m0 = (e0 ? e0.midi : S.ladder[3])+(S.chords[0].sh || 0);
-  cur = {[S.introVoice]:true}; focus = 'rest'; LV = {}; keyNow = S.scale;
-  applySfx(g,S,'A',t0,d,bar,S.introVoice);   // the held note goes through the tape's effect
-  if(bar===0){
-    if(S.introVoice==='pad'){ let m = m0; while(m>72) m -= 12; padNote(g,S,m,t0,I*bd*.97,I*bd*.45,1.2,2); padNote(g,S,m-12,t0,I*bd*.97,I*bd*.6,1.2,1.2); }   // the note and its lower octave, swelling
-    else leadNote(g,S,m0,t0+.02,I*bd*.96,.75);
-    note.push('one note, held for '+I+' bars, through the '+SFXN[S.sfx.kind]);
-  }
+  const I = S.intro, note = [], bd = 16*d, kind = S.introKind==='sample' && !tapeSamples(S).A ? 'note' : S.introKind;   // until the recordings have loaded, a held note stands in for the sample
+  cur = kind==='sample' ? {voice:true} : {[S.introVoice]:true}; focus = 'rest'; LV = {}; keyNow = S.scale;
+  applySfx(g,S,'A',t0,d,bar,S.introVoice);   // what sounds in the intro goes through the tape's effect
+  if(kind==='note' && bar===0){ introNote(g,S,t0,I*bd); note.push('one note, held for '+I+' bars, through the '+SFXN[S.sfx.kind]); }
+  if(kind==='sample'){ if(bar===0 && introSample(g,S,t0,false)) note.push('the tape opens with its sample alone: '+tapeSamples(S).A.clip.name); if(bar===2 && introSample(g,S,t0,true)) note.push('the sample again, an octave down'); }
+  if(kind==='stabs'){ introStab(g,S,t0,d,1); if(bar===0) note.push('the first chord, struck once a bar, with its echoes');
+    if(bar>=I/2 && bar<I-1 && !S.beatless){ for(let i=0;i<8;i++) ride(g,S,t0+i*2*d,i%2 ? .35 : .55); cur.drum = true; if(bar===I/2) note.push('a light cymbal under it'); } }
   if(bar===I-1){
-    const nx = stateAt(I), enter = MUSIC.filter(k => nx.cur[k] && !cur[k] && !(k==='bell' && S.alt==='wobble')).sort((a,b) => (b==='drum')-(a==='drum')).slice(0,2);
+    const nx = stateAt(I), enter = MUSIC.filter(k => nx.cur[k] && (!cur[k] || k==='drum') && !(k==='bell' && S.alt==='wobble')).sort((a,b) => (b==='drum')-(a==='drum')).slice(0,2);
     swoosh(g,t0,bd,'rise',0,.5); cur.fx = true;
     if(enter.length){ announce(g,S,enter,bar,t0,d,.5); note.push('a riser, and heard early before coming in: '+enter.map(k => LNAME(k).toLowerCase()).join(' and ')); } else note.push('riser');
     (g.junc || (g.junc = {land:null, rot:0})).land = {thump:true};
@@ -1871,14 +1893,16 @@ function introStep(g,S,s,bar,t0,d){
 }
 function scheduleStep(n,t0){
   const S = song, g = G, d = 60/bpm/4;
-  const s = n%16, bar = Math.floor(n/16), SA = sectionAt(bar), mb = SA.mb, bis = mb%8, si = SA.si, sec = SA.sec, isB = inB(sec), isX = sec==='X', X = SA.X, XD = S.X[X], sb = SA.sb;
+  const s = n%16, bar = Math.floor(n/16), SA = sectionAt(bar), mb = SA.mb, bis = SA.sec==='O' && S.outroKind==='loop' ? 6+(SA.sb&1) : mb%8,   // (an ending that goes round repeats the phrase's last two bars)
+    si = SA.si, sec = SA.sec, isB = inB(sec), isX = sec==='X', X = SA.X, XD = S.X[X], sb = SA.sb;
+  const OK = sec==='O' ? S.outroKind : '', loopO = OK==='loop';   // how the tape ends
   // B into A: B all through, and in its second, third and last quarter A's drums, then A's bass rhythm, then A's chord rhythm, bell pace and sample take over
   const mixA = sec==='BA' ? Math.floor(sb*4/S.secBars) : 0, drB = isB && mixA<1, bsB = isB && mixA<2, pdB = isB && mixA<3;
   if(sec==='I'){ introStep(g,S,s,bar,t0,d); return; }
   if(sec==='E') return;
   let spread = false;
   const chs = XD ? XD.chords : isX ? S.chordsX : isB ? S.chordsB : S.chords, cb = XD ? XD.cb : isX ? S.chordBarsX : isB ? S.chordBarsB : S.chordBars;
-  const ch = XD && XD.grid ? XD.chords[XD.grid[(sb*2+(s>>3))%XD.grid.length]] : chs[Math.floor(sb/cb)%chs.length];   // a sequence bridge sets its chords on a grid of half bars
+  const ch = loopO ? (sb===S.outro-1 ? S.chords[0] : S.chords[S.chords.length-1]) : XD && XD.grid ? XD.chords[XD.grid[(sb*2+(s>>3))%XD.grid.length]] : chs[Math.floor(sb/cb)%chs.length];   // going round, the harmony stays on A's last chord, and then falls to its first   // a sequence bridge sets its chords on a grid of half bars
   const sh = ch.sh || 0;   // this chord's bodily shift: the tune and the samples' key go with it
   keyNow = ch.key || (sh ? S.scale.map(q => (((q+sh)%12)+12)%12) : S.scale);
   if(s===0){
@@ -1903,7 +1927,7 @@ function scheduleStep(n,t0){
       if(L.spread) spread = true;
       if(L.long && own && !rad){ if(L.long==='sweep'){ filterSweep(g,t0,4*bd); note.push('filter sweep over four bars'); } else { flyover(g,t0,2*bd); note.push('plane fly-over'); } }
     }
-    if(bar%4===3 && !(sec==='O' && sb===S.outro-1)){   // the outro's last bar is left alone: the cut-off is its event
+    if(bar%4===3 && !(sec==='O' && (sb===S.outro-1 || loopO))){   // (nor is anything thrown into an ending that goes round)   // the outro's last bar is left alone: the cut-off is its event
       const r1 = r(), r2 = r(), r3 = r(), r4 = r(), r5 = r(), nx = stateAt(bar+1), change = secEnd || MUSIC.some(k => !!nx.cur[k]!==!!cur[k]);
       const wantVoice = !rad && (forced.voice || (bar%8===7 && r1<.75) || (featNow && r1<.85));   // a featured sample returns at nearly every change point
       let rec = wantVoice ? 'drop' : !change && r1>=.5 && !forced.fx ? 'none' : ['fill','fill','close','stutter','drop','close','fill'][(r2*7)|0];
@@ -1965,6 +1989,7 @@ function scheduleStep(n,t0){
     uiQ.push({t:t0, bar, sec, x:X, f:focus, act:{...cur}, sb, chs, ci:XD && XD.grid ? XD.grid[(sb*2)%XD.grid.length] : Math.floor(sb/cb)%chs.length, key:keyNow, ev:note, quiet:st.breakdown, dl:st.dl, rest:st.rest});
   }
   const t = t0+(s%2 ? S.swing*d : 0), lit = k => LV[k]>=3;
+  if(OK && outroStep(g,S,OK,s,sb,t0,d)) return;   // an ending that has taken the bar over
   if(cur.pad){
     const pv = sec==='A2' ? ch.pad.slice(1).concat(ch.pad[0]+12) : ch.pad, R = pdB ? S.padRhythmB : S.padRhythm;
     if(XD && XD.grid){ const L = s%8===0 ? XD.start[(sb*2+(s>>3))%XD.start.length] : 0; if(L) pv.forEach((m,i) => padNote(g,S,m,t+i*.03,L*8*d,Math.min(S.padAttack,L*8*d*.4),S.padRelease)); }   // each chord of a sequence, for as long as it lasts
@@ -2059,13 +2084,46 @@ function tick(){
     scheduleStep(step,nextTime); nextTime += 60/bpm/4; step++; }
   if(ending && ctx.currentTime>endAt+(radio ? 4 : 7)){ if(radio) nextTape(); else { stop(); $('bar').textContent = 'The tape has ended. Press Play to hear it again, or take a new one.'; } }
 }
+/* the ways a tape ends. cut: A once more, stopped at a random sixteenth (endSong). loop: the last two bars of the phrase go round on A's last chord, then the
+   first chord lands and is held. fade: A, quieter bar by bar. break: the drums alone for two bars, then one last hit under the first chord. echo: A, and the last
+   bar is thrown into the echo, the band cut on its third beat. bookend: A for two bars, then what the tape began with. Returns true when the band is not to play */
+function outroStep(g,S,kind,s,sb,t0,d){
+  const last = sb===S.outro-1, bd = 16*d, say = text => { const u = uiQ[uiQ.length-1]; if(u) u.ev.push(text); }, c = S.chords[0];
+  const chord = (len,amp) => { c.pad.forEach((m,j) => padNote(g,S,m,t0+j*.012,len,.02,.8,amp)); bassNote(g,S,c.bass,t0,len*.8,.9); };
+  if(kind==='loop'){
+    if(s===0 && sb===0) say('the ending: the last two bars go round on one chord');
+    if(!last) return false;
+    if(s===0){ chord(14*d,1.4); const e0 = S.motifs.A.find(Boolean); if(e0) leadNote(g,S,e0.midi+(c.sh || 0),t0,10*d,.8); if(!S.beatless) kick(g,S,t0,1); say('and lands on the first chord, held'); }
+    return true; }
+  if(kind==='fade'){
+    if(s===0){ const f = Math.pow(1-(sb+1)/S.outro,1.6); for(const k in g.layers){ g.layers[k].gain.setTargetAtTime((enabled[k] ? (LV[k]===1 && k!=='drum' && k!=='bass' ? .6 : 1) : 0)*f,t0,bd*.4); g.lg[k] = -1; } if(sb===0) say('the ending: the tape fades away over '+S.outro+' bars'); }
+    return false; }
+  if(kind==='break'){
+    if(s===0 && sb===0) say('the ending: the drums alone');
+    if(sb<S.outro-2) return false;
+    if(s===0 && sb===S.outro-2){ if(enabled.drum){ kick(g,S,t0,1); snare(g,S,t0,.9); ride(g,S,t0,1.4); } chord(26*d,1.3); say('one last hit, under the first chord'); }
+    return true; }
+  if(kind==='echo'){
+    if(last && s===0){ const th = ctx.createGain(), now = [E.fb1.gain.value,E.fb2.gain.value]; th.gain.value = .8; g.bus.connect(th); th.connect(E.dlyIn); g.nodes.push(th);
+      E.fb1.gain.setTargetAtTime(.8,t0,.05); E.fb2.gain.setTargetAtTime(.8,t0,.05); E.fb1.gain.setTargetAtTime(now[0],t0+9,.4); E.fb2.gain.setTargetAtTime(now[1],t0+9,.4);   // the echo is opened wide for the throw, and set back afterwards
+      say('the ending: the bar is thrown into the echo, and the band stops on its third beat'); }
+    return false; }
+  if(kind==='bookend'){
+    if(sb<S.outro-2) return false;
+    if(s===0 && sb===S.outro-2){ const ik = S.introKind==='sample' && !tapeSamples(S).A ? 'note' : S.introKind, keep = ik==='sample' ? '' : S.introVoice;
+      for(const k of MUSIC.concat('smp')) if(k!==keep){ g.layers[k].gain.setTargetAtTime(0,t0,.1); g.lg[k] = -1; }
+      if(ik==='note') introNote(g,S,t0,2*bd); else if(ik==='sample') introSample(g,S,t0,false); else introStab(g,S,t0,d,1);
+      say('the ending: the tape ends as it began, with '+({note:'its held note', sample:'its sample alone', stabs:'the first chord struck'})[ik]); }
+    return true; }
+  return false;
+}
 /* the end: every layer gets its note-off at the same instant, wherever in the bar that falls. Each then goes through its own release, as its notes would:
    the pads take longest, lead and bass let go quickly, and what was struck (drums, bells) is simply left to die away. The echo and the reverb ring on */
 function endSong(t){
   ending = true; endAt = t;
-  const REL = {pad:Math.max(.3,song.padRelease/2.5), chord:.3, lead:.16, bell:song.alt==='bell' ? 0 : .08, bass:.1, drum:0, fx:.35, voice:.22};   // release time constants, in seconds; 0: left alone
+  const REL = {pad:Math.max(.3,song.padRelease/2.5), chord:.3, lead:.16, bell:song.alt==='bell' ? 0 : .08, bass:.1, drum:0, fx:.35, voice:.22, smp:.16};   // release time constants, in seconds; 0: left alone
   for(const k in G.layers) if(REL[k]){ const p = G.layers[k].gain; p.cancelScheduledValues(t); p.setTargetAtTime(0,t,REL[k]); }
-  uiQ.push({t, bar:Math.floor(step/16), sec:'O', x:'', f:'rest', act:{}, sb:song.outro-1, chs:song.chords, ci:-1, key:song.scale, ev:['note off on sixteenth '+(song.cut+1)+' of the bar: every instrument goes into its release and rings out'], quiet:false, dl:0, rest:false, end:true});
+  uiQ.push({t, bar:Math.floor(step/16), sec:'O', x:'', f:'rest', act:{}, sb:song.outro-1, chs:song.chords, ci:-1, key:song.scale, ev:[song.outroKind==='cut' ? 'note off on sixteenth '+(song.cut+1)+' of the bar: every instrument goes into its release and rings out' : 'the end: what is sounding rings out'], quiet:false, dl:0, rest:false, end:true});
 }
 
 /* ---------- transport ---------- */
@@ -2076,6 +2134,7 @@ function restartSong(){
   fxRng = mulberry32(seed ^ 0x51ed27a3);
   act = {pad:false,lead:false,bell:false,bass:false,drum:false,chord:false};
   step = startBar*16; startBar = 0; pendingBar = null; pendingSong = null; pendingSounds = false; ending = false; uiQ = []; nextTime = ctx.currentTime+.25; radioAt = ctx.currentTime+RADIO;
+  if(song.introKind==='pickup' && step===0){ const d = 60/bpm/4; logLine(leadIn(G,song,nextTime,d)+' to bar 1.'); nextTime += 16*d; }
 }
 /* ---------- cues: jump sections, fire events ---------- */
 const secTag = a => { const M = song.macro, k = a===song.baAt ? 'BA' : M[a%M.length]; return k==='X' ? 'X:'+song.bridges[Math.floor(a/M.length)%song.bridges.length] : k; };
@@ -2149,7 +2208,7 @@ function keepAlive(on){
       hush = new Audio(URL.createObjectURL(new Blob([b],{type:'audio/wav'}))); hush.loop = true; }
     if(on){ if(navigator.audioSession) navigator.audioSession.type = 'playback'; const p = hush.play(); if(p && p.catch) p.catch(() => {}); } else hush.pause();
     const ms = navigator.mediaSession; if(!ms) return;
-    if(on && window.MediaMetadata) ms.metadata = new MediaMetadata({title:'Daylight Reels'});
+    if(on && window.MediaMetadata) ms.metadata = new MediaMetadata({title:'Jungle Jungle Generator'});
     ms.playbackState = on ? 'playing' : 'paused';
     if(!ms.wired){ ms.wired = true; for(const [a,fn] of [['play',() => play()],['pause',() => stop()],['stop',() => stop()]]) try { ms.setActionHandler(a,fn); } catch(_){} }
   } catch(_){}
@@ -2317,9 +2376,9 @@ $('plan').addEventListener('click', ev => {
 $('planReset').addEventListener('click', () => { ovr = {}; paintPlan(playing ? lastBar : 0); });
 function paintForm(bar){   // the whole song, section by section
   const S = song, n = S.endBars/S.secBars, mb = bar-S.intro, at = !playing || mb<0 ? -1 : mb>=S.endBars ? n : Math.floor(mb/S.secBars), b = (on,t) => on ? '<strong>'+t+'</strong>' : t;
-  let h = S.intro ? b(playing && mb<0,'Intro')+' (4 bars) → ' : '';
+  let h = S.intro ? b(playing && mb<0,'Intro')+' ('+S.intro+' bars: '+({note:'one held note', sample:'the sample alone', stabs:'the first chord struck once a bar'})[S.introKind]+') → ' : S.introKind==='pickup' ? 'a drum fill → ' : '';
   for(let a=0;a<n;a++) h += (a ? ' → ' : '')+b(a===at,SEC_LABEL(secTag(a)));
-  $('form').innerHTML = h+' → '+b(at===n,'Outro')+' (4 bars, note-off in mid-bar). Sections are '+S.secBars+' bars each; '+(S.intro+S.endBars+S.outro)+' bars in all.';
+  $('form').innerHTML = h+' → '+b(at===n,'Outro')+' ('+S.outro+' bars: '+({cut:'note-off in mid-bar', loop:'two bars go round, then the first chord', fade:'fades away', break:'the drums alone, then a last hit', echo:'thrown into the echo', bookend:'ends as it began'})[S.outroKind]+'). Sections are '+S.secBars+' bars each; '+(S.intro+S.endBars+S.outro)+' bars in all.';
 }
 function logLine(text){ const box = $('log'), li = document.createElement('li'); li.textContent = text; if(box.prepend) box.prepend(li); while(box.children.length>14) box.lastChild.remove(); }
 function showIdle(){ lastBar = 0; prevF = ''; prevDl = 0; $('nowChord').innerHTML = progLine(song.chords,-1)+' <span class="muted">in A; '+progLine(song.chordsB,-1)+' in B</span>'; paintPlan(0); paintForm(0); }
