@@ -851,8 +851,8 @@ function addBridges(S, deg, shape, ladDeg, seed){
     desc:sName+': '+chain.map(c => mkc(c).name).join(' - ')+'. From chord '+(turn+1)+' the chords come '+(lay[turn]<lay[0] ? 'faster' : 'slower')+'. The motive: '+[...new Set(used)].map(v => ({plain:'as it is', ornament:'ornamented', invert:'upside down', reverse:'backwards', displace:'with a note thrown up an octave', thin:'thinned out', dimin:'at double speed', head:'cut to its head', headInv:'its head upside down', held:'one held note'})[v]).join(', ')};
 
   // 2 counterpoint: a fugato. There is one subject, the tape's motive, and four voices enter with it a bar apart: lead, bells, the pads as a single line, and the bass,
-  // alternately on the keynote and a fifth away. A voice that has stated the subject goes on under the next entry with a countersubject in thirds and sixths, and after
-  // that with held notes that complete the triad. After the four entries comes a stretto: the subject entering every half bar, at the interval at which it clashes least
+  // alternately on the keynote and a fifth (or fourth) away. A voice that has stated the subject goes on under the next entry with a countersubject, and after
+  // that with held notes; both are chosen by the real intervals against what is sounding. After the four entries comes a stretto: the subject entering every half bar, at the interval at which it clashes least
   // with itself. A bar of cadence closes it. A sixteen-bar section does all of this again with the subject upside down
   const sh = (ladDeg[0]>=14 ? -7 : 7) - 7*S.bellOct/12;
   const NB = S.secBars, ORDER = ['lead','bell','pad','bass'], FV = {}; for(const v of ORDER) FV[v] = new Array(NB*16).fill(null);
@@ -864,23 +864,37 @@ function addBridges(S, deg, shape, ladDeg, seed){
   const LIM = {lead:[55,96], bell:[50,91], pad:[43,79], bass:[28,55]}, inRange = (v,m) => { while(m>LIM[v][1]) m -= 12; while(m<LIM[v][0]) m += 12; return m; };
   const place = (v,at,evs) => { for(const e of evs){ const p = at+Math.round(e.pos); if(p>=0 && p<NB*16) FV[v][p] = {midi:inRange(v,e.midi), len:e.len, vel:e.vel}; } };
   const state = (v,at,m,off,vel) => place(v,at,m.map(e => ({pos:e.pos, midi:deg(e.d+off), len:e.len, vel:e.vel*vel})));
-  const counterTo = (v,at,m,off) => strong(m).forEach((e,h) => { const d1 = nearTo(OCT.flatMap(k => [2+7*k,5+7*k]).map(x => e.d+off+x),TARGET[v]);   // enters off the beat, then steps on
-    place(v,at+h*8,[{pos:2, midi:deg(d1), len:3.4, vel:.75},{pos:6, midi:deg(d1+(h ? -1 : 1)), len:1.7, vel:.6}]); });
-  const holdTo = (v,at,m,off) => strong(m).forEach((e,h) => place(v,at+h*8,[{pos:0, midi:deg(nearTo(OCT.map(k => e.d+off+3+7*k),TARGET[v])), len:7, vel:.6}]));   // the root of the triad whose fifth the subject has
-  const clash = (m,dl) => { let c = 0; for(let s=0;s<8;s++){ const a = m.filter(e => e.pos<=s+8 && e.pos+e.len>s+8), b = m.filter(e => e.pos<=s && e.pos+e.len>s); for(const x of a) for(const y of b){ const iv = (((y.d+dl-x.d)%7)+7)%7; c += iv===1 || iv===6 ? 2 : iv===3 ? 1 : 0; } } return c; };
+  // The voices that go with the subject choose their notes by ear, as it were: by the real intervals, in semitones, against everything sounding at the time.
+  // Thirds and sixths are best; fourths and fifths are hollow; an octave or unison adds no voice; whole tones and minor sevenths rub; the tritone more; semitones and major sevenths most
+  const RUF = [.7,3,1,0,0,.35,1.6,.35,0,0,1,3];
+  const soundAt = (p,but) => { const out = []; for(const w of ORDER) if(w!==but) for(let q=p;q>=Math.max(0,p-15);q--){ const e = FV[w][q]; if(e){ if(q+e.len>p) out.push(e.midi); break; } } return out; };
+  const rub = (v,p0,midi,len) => { let c = 0; for(let q=0;q<len && p0+q<NB*16;q++){ const p = p0+q; for(const x of soundAt(p,v)) c += RUF[Math.abs(x-midi)%12]*(p%4===0 ? 1.5 : 1); } return c; };
+  const lastOf = (v,p0) => { for(let q=p0-1;q>=Math.max(0,p0-24);q--) if(FV[v][q]) return FV[v][q].midi; return null; };
+  const choose = (v,p0,len,avoid) => { const was = lastOf(v,p0); let best = 0, bs = 1e9;   // the degree, in the voice's own register, that sits best; a small pull towards the middle of the register and against standing still
+    for(let dg=-28;dg<=42;dg++){ const m = deg(dg); if(m<LIM[v][0] || m>LIM[v][1] || Math.abs(m-TARGET[v])>9 || dg===avoid) continue;
+      const sc = rub(v,p0,m,len)+Math.abs(m-TARGET[v])*.04+(m===was ? .5 : 0)+(was!==null && Math.abs(m-was)>7 ? .4 : 0); if(sc<bs){ bs = sc; best = dg; } }
+    return best; };
+  const counterTo = (v,at,m,off) => [0,8].forEach((h0,h) => { const p0 = at+h0+2, d1 = choose(v,p0,4);   // enters off the beat, then steps on, to whichever neighbour sits better
+    place(v,at+h0,[{pos:2, midi:deg(d1), len:3.4, vel:.75}]);
+    const up = rub(v,p0+4,inRange(v,deg(d1+1)),2), dn = rub(v,p0+4,inRange(v,deg(d1-1)),2), st = up<dn ? 1 : dn<up ? -1 : (h ? -1 : 1);
+    place(v,at+h0,[{pos:6, midi:deg(d1+st), len:1.7, vel:.6}]); });
+  const holdTo = (v,at,m,off) => [0,8].forEach(h0 => place(v,at+h0,[{pos:0, midi:deg(choose(v,at+h0,7)), len:7, vel:.6}]));   // a held note that completes the harmony of the half bar
+  const clash = (m,dl) => { let c = 0; for(let s=0;s<8;s++){ const a = m.filter(e => e.pos<=s+8 && e.pos+e.len>s+8), b = m.filter(e => e.pos<=s && e.pos+e.len>s); for(const x of a) for(const y of b) c += RUF[Math.abs(deg(y.d+dl)-deg(x.d))%12]; } return c; };
+  const bend = (m,off) => m.reduce((a,e) => a+Math.abs((deg(e.d+off)-deg(m[0].d+off))-(deg(e.d)-deg(m[0].d))),0);   // how far a transposition bends the subject's intervals
   const fugato = (m,b0) => {
-    ORDER.forEach((v,i) => { const off = i ? fit(m,i%2 ? 4 : 0,TARGET[v]) : 0, at = (b0+i)*16;   // the four entries
+    const ans = bend(m,3)<bend(m,4) ? 3 : 4;   // the answer: a fifth up, or a fourth where that keeps the subject's shape better in this scale
+    ORDER.forEach((v,i) => { const off = i ? fit(m,i%2 ? ans : 0,TARGET[v]) : 0, at = (b0+i)*16;   // the four entries
       state(v,at,m,off,1); if(i>=1) counterTo(ORDER[i-1],at,m,off); if(i>=2) holdTo(ORDER[i-2],at,m,off); });
     const dl = [4,0,2,5,3].reduce((a,b) => clash(m,b)<clash(m,a) ? b : a);
     for(let i=0;i<5;i++){ const v = ORDER[i%4]; state(v,(b0+4)*16+i*8,m,fit(m,(i*dl)%7,TARGET[v]),.95); }   // the stretto
     const at = (b0+7)*16, on = (cls,t) => deg(nearTo(OCT.map(k => cls+7*k),t));
     place('lead',at,[{pos:0, midi:on(0,TARGET.lead), len:13, vel:.8}]); place('bell',at,[{pos:0, midi:on(2,TARGET.bell), len:13, vel:.7}]);
     place('pad',at,[{pos:0, midi:on(4,TARGET.pad), len:13, vel:.7}]); place('bass',at,[{pos:0, midi:on(0,TARGET.bass), len:13, vel:.9}]);
-    return dl; };
+    return [dl,ans]; };
   const subj = mot.map(e => { let dd = e.d; while(dd-mot[0].d>6) dd -= 7; while(dd-mot[0].d<-5) dd += 7; return {...e, d:dd}; });   // the subject: the motive with any octave leaps folded in, so that it can be sung in every voice
-  const dl1 = fugato(subj,0);
+  const [dl1,ans1] = fugato(subj,0);
   if(NB===16) fugato(subj.map(e => ({...e, d:2*subj[0].d-e.d})),8);
-  S.X.counter = {chords:[chordOn(0)], cb:NB, v:FV, desc:'a fugato on the tape\'s motive: lead, bells, pads and bass enter a bar apart, on the keynote and a fifth away; then a stretto at the '+({0:'octave',4:'fifth',2:'third',5:'sixth',3:'fourth'})[dl1]+', every half bar'+(NB===16 ? '; then the same with the subject upside down' : '')};
+  S.X.counter = {chords:[chordOn(0)], cb:NB, v:FV, desc:'a fugato on the tape\'s motive: lead, bells, pads and bass enter a bar apart, on the keynote and a '+(ans1===3 ? 'fourth' : 'fifth')+' away, each going on with notes chosen to sound well against the others; then a stretto at the '+({0:'octave',4:'fifth',2:'third',5:'sixth',3:'fourth'})[dl1]+', every half bar'+(NB===16 ? '; then the same with the subject upside down' : '')};
 
   // 3 drum solo: an eight-bar break over stretto entries of the motive in the bass. Three bars are grooves made for the tape, four are drawn from a stock of
   // solo patterns, and the last is a snare roll into falling toms

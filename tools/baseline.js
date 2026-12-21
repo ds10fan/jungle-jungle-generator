@@ -30,7 +30,7 @@ function makeScale(q, must){
   }
   return [0,2,3,5,7,8,11];
 }
-const LAYERS = [['pad','Pads'],['chord','Chords'],['lead','Lead'],['bell','Bells'],['bass','Bass'],['drum','Drums'],['fx','Swooshes'],['voice','Samples']];
+const LAYERS = [['pad','Pads'],['chord','Chords'],['lead','Lead'],['bell','Bells'],['bass','Bass'],['drum','Drums'],['fx','Swooshes'],['voice','Samples'],['smp','Sample instrument']];
 const BRIDGE = {
   drift:{name:'drift', act:{pad:true,bell:true,lead:false,bass:false,drum:false,chord:false}},      // beatless, chords held four bars, slow bells
   halftime:{name:'half-time', act:{pad:true,bass:true,drum:true}},                     // half-time beat, long bass, melody stretched
@@ -627,8 +627,8 @@ function addBridges(S, deg, shape, ladDeg, seed){
     desc:sName+': '+chain.map(c => mkc(c).name).join(' - ')+'. From chord '+(turn+1)+' the chords come '+(lay[turn]<lay[0] ? 'faster' : 'slower')+'. The motive: '+[...new Set(used)].map(v => ({plain:'as it is', ornament:'ornamented', invert:'upside down', reverse:'backwards', displace:'with a note thrown up an octave', thin:'thinned out', dimin:'at double speed', head:'cut to its head', headInv:'its head upside down', held:'one held note'})[v]).join(', ')};
 
   // 2 counterpoint: a fugato. There is one subject, the tape's motive, and four voices enter with it a bar apart: lead, bells, the pads as a single line, and the bass,
-  // alternately on the keynote and a fifth away. A voice that has stated the subject goes on under the next entry with a countersubject in thirds and sixths, and after
-  // that with held notes that complete the triad. After the four entries comes a stretto: the subject entering every half bar, at the interval at which it clashes least
+  // alternately on the keynote and a fifth (or fourth) away. A voice that has stated the subject goes on under the next entry with a countersubject, and after
+  // that with held notes; both are chosen by the real intervals against what is sounding. After the four entries comes a stretto: the subject entering every half bar, at the interval at which it clashes least
   // with itself. A bar of cadence closes it. A sixteen-bar section does all of this again with the subject upside down
   const sh = (ladDeg[0]>=14 ? -7 : 7) - 7*S.bellOct/12;
   const NB = S.secBars, ORDER = ['lead','bell','pad','bass'], FV = {}; for(const v of ORDER) FV[v] = new Array(NB*16).fill(null);
@@ -640,23 +640,37 @@ function addBridges(S, deg, shape, ladDeg, seed){
   const LIM = {lead:[55,96], bell:[50,91], pad:[43,79], bass:[28,55]}, inRange = (v,m) => { while(m>LIM[v][1]) m -= 12; while(m<LIM[v][0]) m += 12; return m; };
   const place = (v,at,evs) => { for(const e of evs){ const p = at+Math.round(e.pos); if(p>=0 && p<NB*16) FV[v][p] = {midi:inRange(v,e.midi), len:e.len, vel:e.vel}; } };
   const state = (v,at,m,off,vel) => place(v,at,m.map(e => ({pos:e.pos, midi:deg(e.d+off), len:e.len, vel:e.vel*vel})));
-  const counterTo = (v,at,m,off) => strong(m).forEach((e,h) => { const d1 = nearTo(OCT.flatMap(k => [2+7*k,5+7*k]).map(x => e.d+off+x),TARGET[v]);   // enters off the beat, then steps on
-    place(v,at+h*8,[{pos:2, midi:deg(d1), len:3.4, vel:.75},{pos:6, midi:deg(d1+(h ? -1 : 1)), len:1.7, vel:.6}]); });
-  const holdTo = (v,at,m,off) => strong(m).forEach((e,h) => place(v,at+h*8,[{pos:0, midi:deg(nearTo(OCT.map(k => e.d+off+3+7*k),TARGET[v])), len:7, vel:.6}]));   // the root of the triad whose fifth the subject has
-  const clash = (m,dl) => { let c = 0; for(let s=0;s<8;s++){ const a = m.filter(e => e.pos<=s+8 && e.pos+e.len>s+8), b = m.filter(e => e.pos<=s && e.pos+e.len>s); for(const x of a) for(const y of b){ const iv = (((y.d+dl-x.d)%7)+7)%7; c += iv===1 || iv===6 ? 2 : iv===3 ? 1 : 0; } } return c; };
+  // The voices that go with the subject choose their notes by ear, as it were: by the real intervals, in semitones, against everything sounding at the time.
+  // Thirds and sixths are best; fourths and fifths are hollow; an octave or unison adds no voice; whole tones and minor sevenths rub; the tritone more; semitones and major sevenths most
+  const RUF = [.7,3,1,0,0,.35,1.6,.35,0,0,1,3];
+  const soundAt = (p,but) => { const out = []; for(const w of ORDER) if(w!==but) for(let q=p;q>=Math.max(0,p-15);q--){ const e = FV[w][q]; if(e){ if(q+e.len>p) out.push(e.midi); break; } } return out; };
+  const rub = (v,p0,midi,len) => { let c = 0; for(let q=0;q<len && p0+q<NB*16;q++){ const p = p0+q; for(const x of soundAt(p,v)) c += RUF[Math.abs(x-midi)%12]*(p%4===0 ? 1.5 : 1); } return c; };
+  const lastOf = (v,p0) => { for(let q=p0-1;q>=Math.max(0,p0-24);q--) if(FV[v][q]) return FV[v][q].midi; return null; };
+  const choose = (v,p0,len,avoid) => { const was = lastOf(v,p0); let best = 0, bs = 1e9;   // the degree, in the voice's own register, that sits best; a small pull towards the middle of the register and against standing still
+    for(let dg=-28;dg<=42;dg++){ const m = deg(dg); if(m<LIM[v][0] || m>LIM[v][1] || Math.abs(m-TARGET[v])>9 || dg===avoid) continue;
+      const sc = rub(v,p0,m,len)+Math.abs(m-TARGET[v])*.04+(m===was ? .5 : 0)+(was!==null && Math.abs(m-was)>7 ? .4 : 0); if(sc<bs){ bs = sc; best = dg; } }
+    return best; };
+  const counterTo = (v,at,m,off) => [0,8].forEach((h0,h) => { const p0 = at+h0+2, d1 = choose(v,p0,4);   // enters off the beat, then steps on, to whichever neighbour sits better
+    place(v,at+h0,[{pos:2, midi:deg(d1), len:3.4, vel:.75}]);
+    const up = rub(v,p0+4,inRange(v,deg(d1+1)),2), dn = rub(v,p0+4,inRange(v,deg(d1-1)),2), st = up<dn ? 1 : dn<up ? -1 : (h ? -1 : 1);
+    place(v,at+h0,[{pos:6, midi:deg(d1+st), len:1.7, vel:.6}]); });
+  const holdTo = (v,at,m,off) => [0,8].forEach(h0 => place(v,at+h0,[{pos:0, midi:deg(choose(v,at+h0,7)), len:7, vel:.6}]));   // a held note that completes the harmony of the half bar
+  const clash = (m,dl) => { let c = 0; for(let s=0;s<8;s++){ const a = m.filter(e => e.pos<=s+8 && e.pos+e.len>s+8), b = m.filter(e => e.pos<=s && e.pos+e.len>s); for(const x of a) for(const y of b) c += RUF[Math.abs(deg(y.d+dl)-deg(x.d))%12]; } return c; };
+  const bend = (m,off) => m.reduce((a,e) => a+Math.abs((deg(e.d+off)-deg(m[0].d+off))-(deg(e.d)-deg(m[0].d))),0);   // how far a transposition bends the subject's intervals
   const fugato = (m,b0) => {
-    ORDER.forEach((v,i) => { const off = i ? fit(m,i%2 ? 4 : 0,TARGET[v]) : 0, at = (b0+i)*16;   // the four entries
+    const ans = bend(m,3)<bend(m,4) ? 3 : 4;   // the answer: a fifth up, or a fourth where that keeps the subject's shape better in this scale
+    ORDER.forEach((v,i) => { const off = i ? fit(m,i%2 ? ans : 0,TARGET[v]) : 0, at = (b0+i)*16;   // the four entries
       state(v,at,m,off,1); if(i>=1) counterTo(ORDER[i-1],at,m,off); if(i>=2) holdTo(ORDER[i-2],at,m,off); });
     const dl = [4,0,2,5,3].reduce((a,b) => clash(m,b)<clash(m,a) ? b : a);
     for(let i=0;i<5;i++){ const v = ORDER[i%4]; state(v,(b0+4)*16+i*8,m,fit(m,(i*dl)%7,TARGET[v]),.95); }   // the stretto
     const at = (b0+7)*16, on = (cls,t) => deg(nearTo(OCT.map(k => cls+7*k),t));
     place('lead',at,[{pos:0, midi:on(0,TARGET.lead), len:13, vel:.8}]); place('bell',at,[{pos:0, midi:on(2,TARGET.bell), len:13, vel:.7}]);
     place('pad',at,[{pos:0, midi:on(4,TARGET.pad), len:13, vel:.7}]); place('bass',at,[{pos:0, midi:on(0,TARGET.bass), len:13, vel:.9}]);
-    return dl; };
+    return [dl,ans]; };
   const subj = mot.map(e => { let dd = e.d; while(dd-mot[0].d>6) dd -= 7; while(dd-mot[0].d<-5) dd += 7; return {...e, d:dd}; });   // the subject: the motive with any octave leaps folded in, so that it can be sung in every voice
-  const dl1 = fugato(subj,0);
+  const [dl1,ans1] = fugato(subj,0);
   if(NB===16) fugato(subj.map(e => ({...e, d:2*subj[0].d-e.d})),8);
-  S.X.counter = {chords:[chordOn(0)], cb:NB, v:FV, desc:'a fugato on the tape\'s motive: lead, bells, pads and bass enter a bar apart, on the keynote and a fifth away; then a stretto at the '+({0:'octave',4:'fifth',2:'third',5:'sixth',3:'fourth'})[dl1]+', every half bar'+(NB===16 ? '; then the same with the subject upside down' : '')};
+  S.X.counter = {chords:[chordOn(0)], cb:NB, v:FV, desc:'a fugato on the tape\'s motive: lead, bells, pads and bass enter a bar apart, on the keynote and a '+(ans1===3 ? 'fourth' : 'fifth')+' away, each going on with notes chosen to sound well against the others; then a stretto at the '+({0:'octave',4:'fifth',2:'third',5:'sixth',3:'fourth'})[dl1]+', every half bar'+(NB===16 ? '; then the same with the subject upside down' : '')};
 
   // 3 drum solo: an eight-bar break over stretto entries of the motive in the bass. Three bars are grooves made for the tape, four are drawn from a stock of
   // solo patterns, and the last is a snare roll into falling toms
@@ -876,7 +890,7 @@ function makeFx(seed){
 /* ---------- state ---------- */
 let seed = 0, song = null, bpm = 80;
 const vals = {wobble:55, dust:40, tone:62, space:60, rev:60, vol:80};
-const enabled = {pad:true, chord:true, lead:true, bell:true, bass:true, drum:true, fx:true, voice:true};
+const enabled = {pad:true, chord:true, lead:true, bell:true, bass:true, drum:true, fx:true, voice:true, smp:true};
 const forced = {}, MUSIC = ['pad','chord','lead','bell','bass','drum'];
 let ovr = {}, LV = {};   // ovr: the listener's own levels, by block and layer ('3:lead' -> 0 to 3); LV: the levels of the bar being scheduled   // layers the listener holds on, over the arrangement
 let act = {pad:false, lead:false, bell:false, bass:false, drum:false, chord:false};
@@ -1075,6 +1089,7 @@ function buildSongGraph(S){
   send(g.layers.bell,E.dlyIn,S.alt==='bell' ? .65 : S.alt==='acid' ? .35 : .08); send(g.layers.bell,E.revIn,S.alt==='bell' ? .5 : .15);
   send(g.layers.fx,E.revIn,.6); send(g.layers.fx,E.dlyIn,.25);
   send(g.layers.voice,E.dlyIn,.4); send(g.layers.voice,E.revIn,.5);
+  send(g.layers.smp,E.dlyIn,.3); send(g.layers.smp,E.revIn,.35);   // the sample instrument goes with the band, through its gate
   g.drumIn = gain(1.3);
   const ds = ctx.createWaveShaper(); ds.curve = E.sat.curve;
   const dlp = ctx.createBiquadFilter(); dlp.type='lowpass'; dlp.frequency.value=7500;
@@ -1288,7 +1303,7 @@ function flyover(g,t,dur){
 /* found sound: slices of recordings, slowed, filtered and echoed like everything else on the tape */
 const BUILTIN = [['samples/sense.mp3','Sense and Sensibility',1],['samples/chivalry.mp3','The Age of Chivalry',1],['samples/ashiel.mp3','The Ashiel Mystery',1],['samples/humpback.mp3','Humpback whale'],['samples/robin.mp3','Robin'],
   ['samples/ocean.mp3','Ocean drum'],['samples/chimes.mp3','Wind chimes'],['samples/ocarina.mp3','Ocarina'],['samples/didgeridoo.mp3','Didgeridoo'],['samples/gong.mp3','Gong'],
-  ['samples/fx-siren.mp3','Siren whistle'],['samples/fx-ballwhistle.mp3','Ball whistle'],['samples/fx-trainwhistle.mp3','Toy train whistle'],['samples/fx-flexatone.mp3','Flexatone'],['samples/fx-ratchet.mp3','Ratchet'],['samples/fx-vibraslap.mp3','Vibraslap'],['samples/fx-slapstick.mp3','Slapstick'],['samples/fx-anvil.mp3','Anvil'],['samples/fx-guiro.mp3','Guiro'],['samples/fx-claps.mp3','Handclaps'],['samples/fx-belltree.mp3','Bell tree'],['samples/fx-handbell.mp3','Nepalese hand bell'],['samples/fx-bowedcymbal.mp3','Bowed cymbal'],['samples/fx-cymbalswell.mp3','Cymbal swell'],['samples/fx-gongscrape.mp3','Gong scrape'],['samples/fx-didgbark.mp3','Didgeridoo bark'],['samples/fx-brakedrum.mp3','Bowed brake drum'],
+  ['samples/fx-ballwhistle.mp3','Ball whistle'],['samples/fx-trainwhistle.mp3','Toy train whistle'],['samples/fx-flexatone.mp3','Flexatone'],['samples/fx-ratchet.mp3','Ratchet'],['samples/fx-vibraslap.mp3','Vibraslap'],['samples/fx-slapstick.mp3','Slapstick'],['samples/fx-anvil.mp3','Anvil'],['samples/fx-guiro.mp3','Guiro'],['samples/fx-claps.mp3','Handclaps'],['samples/fx-belltree.mp3','Bell tree'],['samples/fx-handbell.mp3','Nepalese hand bell'],['samples/fx-bowedcymbal.mp3','Bowed cymbal'],['samples/fx-cymbalswell.mp3','Cymbal swell'],['samples/fx-gongscrape.mp3','Gong scrape'],['samples/fx-didgbark.mp3','Didgeridoo bark'],['samples/fx-brakedrum.mp3','Bowed brake drum'],
   ['samples/x-triangle.mp3','Triangle roll'],['samples/x-crash.mp3','Cymbal crash'],['samples/x-tubularbell.mp3','Tubular bell'],['samples/x-handchime.mp3','Hand chime'],['samples/x-timproll.mp3','Timpani roll'],['samples/x-timpani.mp3','Timpani'],['samples/x-snare.mp3','Field snare'],['samples/x-conga.mp3','Conga'],['samples/x-darbuka.mp3','Darbuka'],['samples/x-bongoroll.mp3','Bongo roll'],['samples/x-harmonica.mp3','Harmonica'],['samples/x-dantranh.mp3','Dan tranh glissando'],['samples/x-dantranhfx.mp3','Dan tranh effect'],['samples/x-harp.mp3','Harp'],['samples/x-psaltery.mp3','Bowed psaltery'],['samples/x-sax.mp3','Tenor saxophone'],['samples/x-blower.mp3','Organ blower'],['samples/x-organ.mp3','Pipe organ'],['samples/x-strumstick.mp3','Strumstick'],['samples/x-mbira.mp3','Mbira'],['samples/x-tomroll.mp3','Tom roll'],['samples/x-hihat.mp3','Open hi-hat'],['samples/x-xylophone.mp3','Xylophone'],['samples/x-bassrecorder.mp3','Bass recorder'],['samples/fx-bassdrop1.mp3','Bass drop'],['samples/fx-bassdrop2.mp3','Bass slide'],['samples/fx-bassdrop3.mp3','Bass dive'],
   ['samples/uvox-01.mp3','Voice 1',1],['samples/uvox-02.mp3','Voice 2',1],['samples/uvox-03.mp3','Voice 3',1],['samples/uvox-04.mp3','Voice 4',1],['samples/uvox-05.mp3','Voice 5',1],['samples/uvox-06.mp3','Voice 6',1],['samples/uvox-07.mp3','Voice 7',1],['samples/uvox-08.mp3','Voice 8',1],['samples/uvox-09.mp3','Voice 9',1],['samples/uvox-10.mp3','Voice 10',1],
   ['samples/ufx-01.mp3','Effect 1'],['samples/ufx-02.mp3','Effect 2'],['samples/ufx-03.mp3','Effect 3'],['samples/ufx-04.mp3','Effect 4'],['samples/ufx-05.mp3','Effect 5'],['samples/ufx-06.mp3','Effect 6'],['samples/ufx-07.mp3','Effect 7'],['samples/ufx-08.mp3','Effect 8'],['samples/ufx-09.mp3','Effect 9'],['samples/ufx-10.mp3','Effect 10'],['samples/ufx-11.mp3','Effect 11'],['samples/ufx-12.mp3','Effect 12'],['samples/ufx-13.mp3','Effect 13'],['samples/ufx-14.mp3','Effect 14'],['samples/ufx-15.mp3','Effect 15'],['samples/ufx-16.mp3','Effect 16'],['samples/ufx-17.mp3','Effect 17'],['samples/ufx-18.mp3','Effect 18'],['samples/ufx-19.mp3','Effect 19'],['samples/ufx-20.mp3','Effect 20'],['samples/ufx-21.mp3','Effect 21'],['samples/ufx-22.mp3','Effect 22'],['samples/ufx-23.mp3','Effect 23'],['samples/ufx-24.mp3','Effect 24'],['samples/ufx-25.mp3','Effect 25'],['samples/ufx-26.mp3','Effect 26'],['samples/ufx-27.mp3','Effect 27'],['samples/ufx-28.mp3','Effect 28'],['samples/ufx-29.mp3','Effect 29'],['samples/ufx-30.mp3','Effect 30'],['samples/ufx-31.mp3','Effect 31'],['samples/ufx-32.mp3','Effect 32'],['samples/ufx-33.mp3','Effect 33'],['samples/ufx-34.mp3','Effect 34'],['samples/ufx-35.mp3','Effect 35'],['samples/ufx-36.mp3','Effect 36'],['samples/ufx-37.mp3','Effect 37'],['samples/ufx-38.mp3','Effect 38'],['samples/ufx-39.mp3','Effect 39'],['samples/ufx-40.mp3','Effect 40'],['samples/ufx-41.mp3','Effect 41'],['samples/ufx-42.mp3','Effect 42'],['samples/ufx-43.mp3','Effect 43'],['samples/ufx-44.mp3','Effect 44'],['samples/ufx-45.mp3','Effect 45'],['samples/ufx-46.mp3','Effect 46'],['samples/ufx-47.mp3','Effect 47'],['samples/ufx-48.mp3','Effect 48'],['samples/ufx-49.mp3','Effect 49'],['samples/ufx-50.mp3','Effect 50'],['samples/ufx-51.mp3','Effect 51'],['samples/ufx-52.mp3','Effect 52'],['samples/ufx-53.mp3','Effect 53'],['samples/ufx-54.mp3','Effect 54'],['samples/ufx-55.mp3','Effect 55'],['samples/ufx-56.mp3','Effect 56'],['samples/ufx-57.mp3','Effect 57'],['samples/ufx-58.mp3','Effect 58'],['samples/ufx-59.mp3','Effect 59'],['samples/ufx-60.mp3','Effect 60'],['samples/ufx-61.mp3','Effect 61'],['samples/ufx-62.mp3','Effect 62'],['samples/ufx-63.mp3','Effect 63'],['samples/ufx-64.mp3','Effect 64'],['samples/ufx-65.mp3','Effect 65'],['samples/ufx-66.mp3','Effect 66'],['samples/ufx-67.mp3','Effect 67'],['samples/ufx-68.mp3','Effect 68'],['samples/ufx-69.mp3','Effect 69'],['samples/ufx-70.mp3','Effect 70'],['samples/ufx-71.mp3','Effect 71']];   // the last entries are the owner's voices (marked 1) and effects
@@ -1394,7 +1409,7 @@ async function loadBuiltin(){
     return {buf, off:at/buf.sampleRate-a0, name, bpm:bpm0, bars, lvl, T, kinds}; } catch(_){ return null; } }));   // off: how far this browser's decoder has shifted the sound
   let line = Promise.resolve(); const turn = fn => (line = line.then(() => new Promise(r => setTimeout(r,0))).then(fn));   // one recording is analysed per task, so the scheduler's timer gets its turn in between
   const got = await Promise.all(BUILTIN.map(async ([url,name,vox]) => { try { const raw = await grab(url); return await turn(() => { const buf = shrink(raw); return {name, buf, segs:slices(buf), vox:!!vox}; }); } catch(_){ return null; } }));
-  bank = got.filter(Boolean); bankState = 'ready'; paintBank(); paintFeat(); drawPads();
+  bank = got.filter(Boolean); bankState = 'ready'; paintBank(); drawPool();
   brk = await brkP;
   await Promise.all(Object.keys(KIT).map(async k => { const set = []; for(const [url,midi] of KIT[k]){ try { set.push(kitSample(await grab(url),midi)); } catch(_){ } } kit[k] = set; }));
   kitOK = Object.keys(KIT).every(k => kit[k].length);
@@ -1411,11 +1426,16 @@ function kitNote(g,name,midi,t,vel,dur,pan=0,out=g.layers.voice){
   if(dur) e.gain.setTargetAtTime(0,t+dur,slow ? .35 : .12);
   s.connect(e); e.connect(p); p.connect(out); s.start(t,k.at); if(dur) s.stop(t+dur+2.5);
 }
+/* ---------- the pool ----------
+   Sixteen slices of the recordings, eight that hold a steady note and eight that do not. Whatever the tape does with samples, it does with these: the samples
+   in the gaps, A's and B's own, the collage. The tape code draws the pool; the listener can have another drawn, play any of the sixteen, have more of one,
+   hear one alone, or make one the sample instrument */
+let smpPool = [];
 /* the recordings sorted: slices that can carry a note (a steady pitch, or failing that a clear strongest frequency), and the rest */
-function pool(){
+function pool(){   // the pool's slices sorted: those that can carry a note, and the rest
   const B = ownBank || bank; if(B.sorted) return B.sorted;
   const tonal = [], noisy = [], loose = [];
-  for(const clip of B) for(const sg of clip.segs){ const q = {clip, sg}; if(sg.midi) tonal.push(q); else { noisy.push(q); if(sg.tune) loose.push(q); } }
+  for(const q of smpPool){ const sg = q.sg; if(sg.midi) tonal.push(q); else { noisy.push(q); if(sg.tune) loose.push(q); } }
   loose.sort((x,y) => y.sg.peak-x.sg.peak);
   return B.sorted = {tonal:tonal.concat(loose.slice(0,Math.max(4,loose.length>>1))), noisy:noisy.length ? noisy : tonal};
 }
@@ -1489,9 +1509,8 @@ function collage(g,S,ch,s,sb,bis,t,d){
 function paintBank(note){ const msg = note || (['idle','loading','ready'].includes(bankState) ? '' : 'the recordings could not be loaded: the tape plays without samples'); if(msg) logLine(msg); }
 /* one slice, as its tape plays it: whole, backwards, or stuttered on the eighths before it is let go */
 function samplePhrase(g,S,t,v,d,pan,stopAt){   // stopAt: the moment it is cut off, however much of it is left
-  const B = ownBank || bank; if(!B.length) return t;
-  const vx = B.filter(c => c.vox), voice = vx.length>0 && v.clip<.35, L = voice ? vx : B, x = !vx.length ? v.clip : voice ? v.clip/.35 : (v.clip-.35)/.65;   // about a third of a tape's picks are voices
-  let clip = L[Math.min(L.length-1,(x*L.length)|0)], sg = clip.segs[Math.min(clip.segs.length-1,(v.at*clip.segs.length)|0)];
+  if(!smpPool.length) return t;
+  let {clip, sg} = smpPool[Math.min(smpPool.length-1,(v.clip*smpPool.length)|0)];
   if(featNow && !v.free){ clip = featNow.clip; sg = featNow.sg; }   // while a sample is featured it takes the place of the tape's other choices
   const sp = S.speakers[v.who];
   const base = (sg.midi ? 1 : .4+.6*sp.pace)*(sp.whisper ? .5 : 1), key = sg.tune ? inKey(sg.tune+12*Math.log2(base),keyNow || S.scale) : 0, rate = base*Math.pow(2,key/12)*tuneMul, len = Math.min(sg.b-sg.a,3.4*rate), dur = len/rate, lvl = clamp(.1/sg.rms,.3,6);
@@ -1520,14 +1539,13 @@ function samplePhrase(g,S,t,v,d,pan,stopAt){   // stopAt: the moment it is cut o
 /* a sample the listener has asked for with the Different sample button. It belongs to the tape it was picked on: a new tape starts with only its own. While one is picked it comes back at every change point, whole, backwards or stuttered,
    and in the bars between it is cut into the song's own rhythm, tuned to the chord */
 let featured = null, featNow = null;   // featured: the listener's pick; featNow: what is featured in the bar being scheduled, theirs or the tape's own
-/* every tape has two samples of its own, recordings that are not voices, picked by the tape code: one for A and A', another for B. Each is planned: it has its
+/* every tape has two samples of its own, picked by the tape code from the pool: one for A and A', another for B. Each is planned: it has its
    stretch of bars inside its section (S.smpPlan). In the last quarter of B into A it is A's sample that plays */
 const sampleFit = sg => sg.rms>=.03 && sg.b-sg.a>=.3;
 function tapeSamples(S){
-  const B = ownBank || bank; if(!B.length) return {A:null, B:null};
-  if(B.defKey!==S.seed){ const all = []; for(const clip of B) if(!clip.vox) for(const sg of clip.segs) if(sampleFit(sg)) all.push({clip, sg});
-    const at = (list,x) => list.length ? list[Math.min(list.length-1,(x*list.length)|0)] : null, qa = at(all,S.featPick), rest = all.filter(q => qa && q.clip!==qa.clip);
-    B.defKey = S.seed; B.defQ = {A:qa, B:at(rest.length ? rest : all.filter(q => q!==qa),S.featPickB)}; }
+  const B = ownBank || bank; if(!smpPool.length) return {A:null, B:null};
+  if(B.defKey!==S.seed){ const at = (list,x) => list.length ? list[Math.min(list.length-1,(x*list.length)|0)] : null, qa = at(smpPool,S.featPick), rest = smpPool.filter(q => q.clip!==qa.clip);
+    B.defKey = S.seed; B.defQ = {A:qa, B:at(rest.length ? rest : smpPool.filter(q => q!==qa),S.featPickB)}; }
   return B.defQ;
 }
 function plannedSample(S,sec,sb,mixA){
@@ -1535,16 +1553,7 @@ function plannedSample(S,sec,sb,mixA){
   const w = S.smpPlan[k]; return (sec==='BA' && k==='A') || (sb>=w.from && sb<w.from+w.len) ? tapeSamples(S)[k] : null;
 }
 const sliceAt = sg => Math.floor(sg.a/60)+':'+String(Math.floor(sg.a%60)).padStart(2,'0');
-let lastSmp = null;   // the sample last heard
-function paintFeat(){   // above the log, where it does not move as the log grows: the sample last heard, with two things to do with it. The buttons come first, so the names after them do not push them about
-  const box = $('smpLine'), btn = (text,fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = text; b.addEventListener('click', fn); box.appendChild(b); box.append(' '); };
-  box.textContent = '';
-  if(lastSmp){ const q = lastSmp; if(!(featured && featured.sg===q.sg)) btn('More of it',() => { featured = null; setFeatured(q); }); btn('Play it alone',() => sampleAlone(q)); }
-  if(featured) btn('Stop featuring it',() => setFeatured(null));
-  if(lastSmp) box.append('Last sample heard: '+lastSmp.clip.name+' at '+sliceAt(lastSmp.sg)+'. ');
-  if(featured) box.append('Featured by you, all through this tape: '+featured.clip.name+' at '+sliceAt(featured.sg)+'.');
-  if(!lastSmp && !featured) box.append('When a sample plays, it is named here, and you can ask for more of it or hear it alone.');
-}
+function paintFeat(){ paintPads(); }
 /* a sample alone, and big: at the next bar line the band stops for one or two bars and the slice plays whole, loud, in the middle, with extra reverb;
    if it is over well before the band comes back, it sounds once more an octave lower */
 function sampleAlone(q){
@@ -1552,29 +1561,55 @@ function sampleAlone(q){
   const d = 60/bpm/4, t1 = nextDownbeat(.12), len = (q.sg.b-q.sg.a)/tuneMul, bars = len>14*d ? 2 : 1, gap = bars*16*d, M = G.bus.gain, big = ctx.createGain(); big.gain.value = .45; G.nodes.push(big); G.layers.voice.connect(big); big.connect(E.revIn);
   M.cancelScheduledValues(t1-.02); M.setTargetAtTime(0,t1-.02,.006); M.setTargetAtTime(1,t1+gap-.004,.003); G.hold = t1+gap;
   big.gain.setTargetAtTime(0,t1+gap,.4);
-  chop(G,q,t1,gap,1,1,0);
-  if(len<gap-8*d) chop(G,q,t1+gap/2,gap/2,.5,.8,0);
+  const k = padRate(q); chop(G,q,t1,gap,k,1,0);
+  if(len<gap-8*d) chop(G,q,t1+gap/2,gap/2,k*.5,.8,0);
   setTimeout(() => { if(playing) logLine('the band stops for '+(bars===1 ? 'a bar' : 'two bars')+': '+q.clip.name+' alone'); },Math.max(0,(t1-ctx.currentTime)*1000));
 }
-/* four recordings to play by hand: the tape code picks them, and the first button picks four others at random */
-let pads = [];
-function drawPads(fresh){
-  const B = ownBank || bank, all = []; for(const clip of B) for(const sg of clip.segs) if(sampleFit(sg)) all.push({clip, sg});
-  const rq = fresh ? Math.random : mulberry32(seed ^ 0xbb67ae85); pads = [];
-  for(let i=0;i<4 && all.length;i++) pads.push(all.splice((rq()*all.length)|0,1)[0]);
-  paintPads();
+/* the pool on the page: a row for each slice, with what can be done with it. A slice played by hand is always in tune and in key: it is moved to the
+   nearest note of the scale now sounding, which also takes out how far off pitch the recording is */
+function drawPool(fresh){
+  const B = ownBank || bank, ton = [], aton = []; for(const clip of B) for(const sg of clip.segs) if(sampleFit(sg)) (sg.midi ? ton : aton).push({clip, sg});
+  const rq = fresh ? Math.random : mulberry32(seed ^ 0xbb67ae85), kept = fresh ? smpPool.filter(q => (featured && featured.sg===q.sg) || (trackPick && trackPick.sg===q.sg)) : [];   // what the listener is using stays in a new pool
+  const draw = (list,note) => { const out = kept.filter(q => !!q.sg.midi===note); list = list.filter(q => !out.some(o => o.sg===q.sg)); while(out.length<8 && list.length) out.push(list.splice((rq()*list.length)|0,1)[0]); return out; };
+  smpPool = draw(ton,true).concat(draw(aton,false)); B.sorted = null; B.defKey = null;
+  paintPads(); if(song) paintPlan(playing ? lastBar : 0);
 }
+const padRate = q => q.sg.tune ? Math.pow(2,inKey(q.sg.tune,keyNow || song.scale)/12) : 1;
+const padName = q => q.clip.name+' at '+sliceAt(q.sg);
 async function playPad(q){
   if(!playing) await play(); if(!playing || !G) return;
-  chop(G,q,ctx.currentTime+.03,q.sg.b-q.sg.a,1,.9,0); logLine('sample played by hand: '+q.clip.name+' at '+sliceAt(q.sg)); lastSmp = q; paintFeat();
+  const rate = padRate(q);
+  chop(G,q,ctx.currentTime+.03,(q.sg.b-q.sg.a)/rate,rate,.9,0); logLine('sample played by hand: '+padName(q)+(q.sg.tune ? ', on '+NOTE[((Math.round(q.sg.tune+12*Math.log2(rate))%12)+12)%12] : ', as it is: no pitch found'));
 }
 function paintPads(){
-  const row = $('smpBtns'); if(!row || !row.appendChild) return; row.textContent = '';
-  const btn = (text,fn,wide) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = text; if(wide && b.style) b.style.cssText = 'width:11em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; b.addEventListener('click', fn); row.appendChild(b); };
-  if(!pads.length){ row.textContent = bankState==='ready' ? 'no recordings' : 'The recordings load when you press Play.'; return; }
-  btn('Four others',() => drawPads(true));
-  for(const q of pads) btn(q.clip.name+' '+sliceAt(q.sg),() => playPad(q),true);
+  const box = $('smpTbl'), line = $('trkLine'); if(!box) return;
+  if(line) line.textContent = trackPick ? 'Sample instrument: '+padName(trackPick)+'. It takes the tune from the lead in about half of the eight-bar phrases; its row in the plan shows which.' : '';
+  if(!smpPool.length){ box.innerHTML = '<tbody><tr><td>'+(bankState==='ready' ? 'no recordings' : 'The recordings load when you press Play.')+'</td></tr></tbody>'; return; }
+  const b = (i,act,text,on) => '<button type="button" class="btn small" data-pad="'+i+'" data-act="'+act+'"'+(on===undefined ? '' : ' aria-pressed="'+on+'"')+'>'+text+'</button>';
+  box.innerHTML = '<tbody>'+smpPool.map((q,i) => '<tr><th scope="row">'+padName(q)+' <span class="muted">· '+(q.sg.midi ? NOTE[((Math.round(q.sg.midi)%12)+12)%12] : 'no steady note')+'</span></th><td>'+b(i,'play','► Play')+' '+b(i,'more','More of it',!!featured && featured.sg===q.sg)+' '+b(i,'alone','Alone')+' '+b(i,'track','As instrument',!!trackPick && trackPick.sg===q.sg)+'</td></tr>').join('')+'</tbody>';
 }
+$('smpTbl').addEventListener('click', ev => { const t = ev.target.closest && ev.target.closest('[data-pad]'); if(!t) return; const q = smpPool[+t.dataset.pad]; if(!q) return;
+  ({play:() => playPad(q), more:() => setFeatured(q), alone:async () => { if(!playing) await play(); sampleAlone(q); }, track:() => setTrack(trackPick && trackPick.sg===q.sg ? null : q)})[t.dataset.act]();
+  const again = $('smpTbl').querySelector('[data-pad="'+t.dataset.pad+'"][data-act="'+t.dataset.act+'"]'); if(again && again.focus) again.focus(); });
+$('newPool').addEventListener('click', () => { if(bankState==='ready') drawPool(true); });
+/* ---------- the sample instrument ----------
+   The listener can make any slice of the pool an instrument: a tonal track that plays the tune. It and the lead never play together, and one of them always
+   does where the plan has the lead in: the tape code gives each eight-bar phrase to one or the other, about half each. The slice is moved by whole octaves to
+   where the tune lies, so the tune keeps its shape. Muted, or without a slice, the track leaves every phrase to the lead */
+let trackPick = null;
+function trackTurn(S,bar){   // is this bar in a phrase that the sample instrument plays?
+  const a = sectionAt(bar,true); if(a.sec==='I' || a.sec==='O' || a.sec==='E' || a.sec==='X') return false;
+  return mulberry32(((S.seed ^ 0x5be0cd19)+Math.imul((a.mb>>3)+1,0x9e3779b1))>>>0)()<.5;
+}
+function trackNote(g,S,q,midi,t,dur,vel){
+  if(S.tuneMid===undefined){ let sum = 0, n = 0; for(const M of [S.motifs,S.motifsB]) for(const k in M) for(const ev of M[k] || []) if(ev && S.ladder[ev.idx]!==undefined){ sum += S.ladder[ev.idx]; n++; } Object.defineProperty(S,'tuneMid',{value:n ? sum/n : S.ladder[S.ladder.length>>1], enumerable:false}); }   // where the tune lies: the middle of its notes
+  const sg = q.sg, own = sg.midi || sg.tune || 0, mid = S.tuneMid, oct = own ? 12*Math.round((mid-own)/12) : 0, rate = (own ? Math.pow(2,(midi-own-oct)/12) : 1)*tuneMul;
+  const s = ctx.createBufferSource(), e = ctx.createGain(), len = Math.min(dur+.12,(sg.b-sg.a)/rate), v = vel*.4*clamp(.2/sg.rms,.5,9);
+  s.buffer = q.clip.buf; s.playbackRate.value = rate;
+  e.gain.setValueAtTime(0,t); e.gain.linearRampToValueAtTime(v,t+.006); e.gain.setTargetAtTime(0,t+Math.max(.03,len-.1),.035);
+  s.connect(e); e.connect(g.layers.smp); s.start(t,sg.a,len*rate+.05);
+}
+function setTrack(q){ trackPick = q; paintPads(); if(song) paintPlan(playing ? lastBar : 0); }
 function setFeatured(q){ featured = q && !(featured && featured.sg===q.sg) ? q : null; paintFeat(); }
 function featHook(g,S,ch,s,sb,t,d){   // every other bar, on the tape's own collage rhythm: short cuts that walk through the sample
   const q = featNow, at = S.col.rhythm.indexOf(s); if(at<0 || sb%2===0) return;
@@ -1585,7 +1620,7 @@ function showSaid(q,name,how,t){
   if(!enabled.voice) return;
   setTimeout(() => {
     if(!playing) return;
-    logLine('sample: '+name+' at '+how); lastSmp = q; paintFeat();
+    logLine('sample: '+name+' at '+how);
   }, Math.max(0,(t-ctx.currentTime)*1000));
 }
 const ALT = {bell:'Bells', acid:'Acid line', wobble:'Wobble bass', mid:'Mid bass'};
@@ -1980,6 +2015,8 @@ function scheduleStep(n,t0){
   else if(cur.lead && X==='drive'){ const ev = XD.lead[(sb>>2)%4][(sb%4)*16+s]; if(ev) leadNote(g,S,ev.midi,t,ev.len*d,ev.vel); }
   else if(cur.lead && X==='fifths'){ const ev = XD.lead[(sb*16+s)%XD.lead.length]; if(ev) leadNote(g,S,ev.midi,t,ev.len*d,ev.vel); }   // the sequence
   else if(cur.lead){
+    const TQ = enabled.smp && !isX && trackPick && trackTurn(S,bar) ? trackPick : null, tuneNote = TQ ? (m,tt,dd,vv) => trackNote(g,S,TQ,m,tt,dd,vv) : (m,tt,dd,vv) => leadNote(g,S,m,tt,dd,vv);   // the sample instrument's phrase, or the lead's
+    if(s===0 && (TQ && TQ.sg)!==g.trkWas){ const u = uiQ[uiQ.length-1]; if(u) u.ev.push(TQ ? 'the sample instrument takes the tune from the lead: '+TQ.clip.name : 'the lead has the tune again'); g.trkWas = TQ && TQ.sg; }
     const ph = Math.floor(mb/8), ht = X==='halftime', useB = isB || X==='pedal';
     const fi = ht ? bis>>2 : bis>>1, pos = ht ? ((bis%4)*16+s)>>1 : (bis%2)*16+s;   // half-time stretches the melody
     const ev0 = (ht && s%2) ? null : (useB ? S.motifsB : S.motifs)[(useB ? S.formB : S.form)[fi]][pos];
@@ -1991,9 +2028,9 @@ function scheduleStep(n,t0){
       if(!thin){
          const v = ev.vel*(lift?.8:1);
          if(sec==='A2' && ev.len>=3.5 && ev.idx<S.ladder.length-1){   // A′ ornaments long notes with an upper grace note
-           leadNote(g,S,S.ladder[ev.idx+1]+sh+lift,t,d*.5,v*.7);
-           leadNote(g,S,ev.midi+lift,t+d*.5,ev.len*d-d*.5,v);
-         } else leadNote(g,S,ev.midi+lift,t,ev.len*d,v);
+           tuneNote(S.ladder[ev.idx+1]+sh+lift,t,d*.5,v*.7);
+           tuneNote(ev.midi+lift,t+d*.5,ev.len*d-d*.5,v);
+         } else tuneNote(ev.midi+lift,t,ev.len*d,v);
        }
     }
   }
@@ -2152,7 +2189,7 @@ function loadTape(n, keepTempo, keepMods){
   seed = n>>>0; song = makeSong(seed,mods); arrRng = mulberry32(seed ^ 0x9e3779b9); arrPlan = []; pa = null; tuneMul = Math.pow(2,song.tune/1200); showTraits();
   if(!keepTempo) bpm = song.bpm;
   $('title').textContent = song.title;
-  featured = null; lastSmp = null; paintFeat(); if(bankState==='ready') drawPads(); else paintPads();   // a featured sample belongs to the tape it was picked on
+  featured = null; trackPick = null; if(bankState==='ready') drawPool(); else paintPads();   // a featured sample belongs to the tape it was picked on
   $('tapeNo').textContent = 'Tape '+codeOf(seed);
   $('code').value = codeOf(seed);
   $('tempo').value = bpm; showVals(); showMeta(); renderCues();
@@ -2162,10 +2199,10 @@ function loadTape(n, keepTempo, keepMods){
   if(location.hash !== h){ try{ history.replaceState(null,'',h); }catch(_){ location.hash = h; } }
   if(playing){ restartSong(); applyVals(.2); }
 }
-let tapeKind = 'any';   // which tapes New tape and the radio take: any, only jungle, or only atmospheric jungle
+let downtempo = false;   // New tape and the radio take jungle tapes (atmospheric jungle among them); with the box ticked, the downtempo tapes as well
 function newTape(){   // four-character codes
   let n = 0;
-  for(let i=0;i<400;i++){ n = 46656+Math.floor(Math.random()*1632960); if(tapeKind==='any') break; const T = makeSong(n); if(tapeKind==='jungle' ? T.jungle : T.atmos) break; }
+  for(let i=0;i<400;i++){ n = 46656+Math.floor(Math.random()*1632960); if(downtempo || makeSong(n).jungle) break; }
   loadTape(n);
 }
 function showTraits(){
@@ -2205,8 +2242,7 @@ function setLayer(k,on){   // a layer plays, or is kept out
 $('play').addEventListener('click', () => playing ? stop() : play());
 $('newTape').addEventListener('click', newTape);
 function paintRadio(){ $('radio').setAttribute('aria-pressed', String(radio)); $('radio').textContent = radio ? 'Radio: on' : 'Radio: off'; if(!radio) $('radioLeft').textContent = ''; }
-const fitsKind = S => tapeKind==='any' || (tapeKind==='jungle' ? S.jungle : S.atmos);
-$('kind').addEventListener('change', () => { tapeKind = $('kind').value; if(song && !fitsKind(song)) newTape(); });   // choosing a kind moves on from a tape that is not of it
+$('downtempo').addEventListener('change', () => { downtempo = !!$('downtempo').checked; if(song && !downtempo && !song.jungle) newTape(); });   // unticked, it moves on from a downtempo tape
 $('radio').addEventListener('click', () => { radio = !radio; if(radio && ctx) radioAt = ctx.currentTime+RADIO; paintRadio(); });
 $('code').addEventListener('keydown', ev => {
   if(ev.key!=='Enter') return;
@@ -2252,6 +2288,9 @@ function paintPlan(bar){
       h += '<td data-col="'+i+'" class="'+(lv===3 ? 'busy' : lv ? 'on' : 'off')+(ovr[i+':'+k]!==undefined ? ' own' : '')+pend(i)+'">'+(fixed ? LVSYM[lv] : '<button type="button" class="cell" data-cell="'+i+':'+k+'" aria-label="'+LNAME(k)+', bars '+(i*4+1)+' to '+(i*4+4)+': '+LVNAME[lv]+'">'+LVSYM[lv]+'</button>')+'</td>'; }
     h += '</tr>';
   }
+  { const k = 'smp'; h += '<tr'+(enabled[k] ? '' : ' class="out"')+'><th scope="row"><button type="button" class="rowbtn" data-row="'+k+'" aria-pressed="'+!enabled[k]+'" title="Click to mute, twice quickly to hear it alone">'+LNAME(k)+'</button></th>';   // the sample instrument: where it has the tune, the lead is silent whatever its own row says
+    for(let i=0;i<cols;i++){ const st = sts[i], lv = trackPick && enabled.smp && st.sec!=='X' && st.sec!=='I' && st.sec!=='E' && (st.lv.lead || 0) && trackTurn(S,i*4) ? st.lv.lead : 0; h += '<td data-col="'+i+'" class="'+(lv===3 ? 'busy' : lv ? 'on' : 'off')+pend(i)+'">'+LVSYM[lv]+'</td>'; }
+    h += '</tr>'; }
   for(const k of ['fx','voice']) h += '<tr'+(enabled[k] ? '' : ' class="out"')+'><th scope="row"><button type="button" class="rowbtn" data-row="'+k+'" aria-pressed="'+!enabled[k]+'" title="Click to mute, twice quickly to hear it alone">'+LNAME(k)+'</button></th><td class="na" colspan="'+cols+'">decided bar by bar: see the log</td></tr>';
   h += '</tbody>';
   if(h!==planHtml){ $('plan').innerHTML = h; planHtml = h; planCol = -2; }
@@ -2382,9 +2421,8 @@ function boot(data){
   if(data && data.enabled) Object.assign(enabled,data.enabled);
   if(data && data.forced) Object.assign(forced,data.forced);
   if(data && data.radio) radio = true;
-  if(data && (data.tapeKind || data.onlyJungle)) tapeKind = data.tapeKind || 'jungle';
-  if(!OPT.atmos){ $('kind').querySelector('[value="atmos"]')?.remove(); if(tapeKind==='atmos') tapeKind = 'any'; }
-  $('kind').value = tapeKind; paintRadio();
+  if(data && data.downtempo) downtempo = true;
+  $('downtempo').checked = downtempo; paintRadio();
   const m = /^#tape-([0-9a-z]+)$/i.exec(location.hash);
   if(data && data.mods) for(const k in mods) mods[k] = data.mods[k]|0;
   if(data && data.ovr && typeof data.ovr==='object') for(const k in data.ovr) if(/^\d+:[a-z]+$/.test(k)) ovr[k] = data.ovr[k]&3;
@@ -2401,5 +2439,5 @@ function boot(data){
       if(window.diagSend && n++%5===0) diagSend(d.textContent); },1000);
   }
 }
-window.claude?.hot?.snapshot?.(() => ({seed, bpm, vals:{...vals}, enabled:{...enabled}, forced:{...forced}, radio, tapeKind, mods:{...mods}, ovr:{...ovr}}));
+window.claude?.hot?.snapshot?.(() => ({seed, bpm, vals:{...vals}, enabled:{...enabled}, forced:{...forced}, radio, downtempo, mods:{...mods}, ovr:{...ovr}}));
 if(window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
