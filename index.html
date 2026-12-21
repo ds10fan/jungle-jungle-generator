@@ -1097,7 +1097,8 @@ let focusPick = 0, focus = 'all';   // which layer carries the busy part for the
 /* ---------- the machine: mix bus → wobbling tape delay → saturation → tone → out ---------- */
 function buildEngine(){
   const AC = window.AudioContext || window.webkitAudioContext;
-  ctx = new AC();
+  const phone = matchMedia('(pointer: coarse)').matches;   // on a phone a larger output buffer: fewer dropouts, and nothing here needs a quick response
+  try { ctx = new AC({latencyHint: phone ? 'playback' : 'interactive'}); } catch(_){ ctx = new AC(); }
   const e = {};
   const gain = v => { const g = ctx.createGain(); g.gain.value = v; return g; };
   const osc = (type,f) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; o.start(); return o; };
@@ -1578,7 +1579,8 @@ async function loadBuiltin(){
   const brkP = Promise.all(BRK.map(async ([url,name,bpm0,bars,a0,lvl,T,kinds]) => { try { const buf = await grab(url), d = buf.getChannelData(0); let pk = 0, at = 0;
     for(let i=0;i<d.length;i++){ const v = Math.abs(d[i]); if(v>pk) pk = v; } while(at<d.length && Math.abs(d[at])<pk*.03) at++;
     return {buf, off:at/buf.sampleRate-a0, name, bpm:bpm0, bars, lvl, T, kinds}; } catch(_){ return null; } }));   // off: how far this browser's decoder has shifted the sound
-  const got = await Promise.all(BUILTIN.map(async ([url,name,vox]) => { try { const buf = shrink(await grab(url)); return {name, buf, segs:slices(buf), vox:!!vox}; } catch(_){ return null; } }));
+  let line = Promise.resolve(); const turn = fn => (line = line.then(() => new Promise(r => setTimeout(r,0))).then(fn));   // one recording is analysed per task, so the scheduler's timer gets its turn in between
+  const got = await Promise.all(BUILTIN.map(async ([url,name,vox]) => { try { const raw = await grab(url); return await turn(() => { const buf = shrink(raw); return {name, buf, segs:slices(buf), vox:!!vox}; }); } catch(_){ return null; } }));
   bank = got.filter(Boolean); bankState = 'ready'; paintBank(); paintFeat();
   brk = await brkP;
   await Promise.all(Object.keys(KIT).map(async k => { const set = []; for(const [url,midi] of KIT[k]){ try { set.push(kitSample(await grab(url),midi)); } catch(_){ } } kit[k] = set; }));
@@ -2156,10 +2158,14 @@ function scheduleStep(n,t0){
 }
 const RADIO = 180;
 function nextTape(){ fadeTc = 1.5; newTape(); fadeTc = .07; logLine('Radio: a new tape fades in over the last one.'); }   // the old tape's notes and echoes fade over a few seconds while the new one starts
+let lastTick = 0, slack = 0;
+const perf = {late:0, stall:0, steps:0};   // what the scheduler has seen; shown with ?diag in the address
 function tick(){
   if(!playing) return;
   if(radio && !ending && ctx.currentTime>=radioAt){ nextTape(); return; }
-  const ahead = document.hidden ? 1.8 : .3;
+  const nowMs = Date.now(), gap = lastTick ? (nowMs-lastTick)/1000 : 0; lastTick = nowMs;
+  if(gap>.12){ slack = Math.min(1.2,Math.max(slack,gap*1.5)); if(gap*1000>perf.stall) perf.stall = Math.round(gap*1000); } else slack = Math.max(0,slack-.002);   // after a stall of the page, schedule further ahead for a while
+  const ahead = document.hidden ? 1.8 : .3+slack;
   while(nextTime < ctx.currentTime+ahead){
     if(pendingBar!==null && step%16===0){ step = pendingBar*16; pendingBar = null; pendingSec = null; }
     if(pendingSong && step%16===0){ const S = pendingSong, snd = pendingSounds; pendingSong = null; pendingSounds = false; if(snd) disposeGraph(G); adopt(S); if(snd){ G = buildSongGraph(song); applyVals(.05); } }   // a changed part takes over on the bar line
@@ -2167,6 +2173,7 @@ function tick(){
     if(pendingSec!==null && step%16===0){ step = (song.intro+pendingSec*song.secBars)*16; pendingSec = null; }
     if(ending) break;
     if(step>=(song.intro+song.endBars+song.outro-1)*16+song.cut){ endSong(nextTime); break; }
+    perf.steps++; if(nextTime<ctx.currentTime) perf.late++;
     scheduleStep(step,nextTime); nextTime += 60/bpm/4; step++; }
   if(ending && ctx.currentTime>endAt+(radio ? 4 : 7)){ if(radio) nextTape(); else { stop(); $('bar').textContent = 'The tape has ended. Press Play to hear it again, or take a new one.'; } }
 }
@@ -2247,10 +2254,30 @@ for(const [label,fn] of FX){
   b.addEventListener('click', async () => { if(!playing) await play(); if(playing && G) fn(); });
   $('fxBtns').appendChild(b);
 }
+/* ---------- playing on with the screen off ----------
+   A hidden page's timers are slowed, so the scheduler is also driven from a worker, whose timer is not. And a phone lets a page go on sounding with the screen
+   off only if it is playing media: a silent looping audio element says so, and the media session gives the lock screen its play and stop */
+let clock = null, hush = null;
+function startClock(){ if(clock) return; try { clock = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),40)'],{type:'text/javascript'}))); clock.onmessage = tick; clock.onerror = () => { clock = null; }; } catch(_){ clock = null; } }
+function stopClock(){ if(clock){ try { clock.terminate(); } catch(_){} clock = null; } }
+function keepAlive(on){
+  try {
+    if(!hush){ const n = 8000*10, b = new Uint8Array(44+n), v = new DataView(b.buffer), str = (o,t) => { for(let i=0;i<t.length;i++) b[o+i] = t.charCodeAt(i); };   // ten seconds of silence as a WAV file
+      str(0,'RIFF'); v.setUint32(4,36+n,true); str(8,'WAVEfmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,8000,true); v.setUint32(28,8000,true); v.setUint16(32,1,true); v.setUint16(34,8,true); str(36,'data'); v.setUint32(40,n,true); b.fill(128,44);
+      hush = new Audio(URL.createObjectURL(new Blob([b],{type:'audio/wav'}))); hush.loop = true; }
+    if(on){ if(navigator.audioSession) navigator.audioSession.type = 'playback'; const p = hush.play(); if(p && p.catch) p.catch(() => {}); } else hush.pause();
+    const ms = navigator.mediaSession; if(!ms) return;
+    if(on && window.MediaMetadata) ms.metadata = new MediaMetadata({title:'Daylight Reels'});
+    ms.playbackState = on ? 'playing' : 'paused';
+    if(!ms.wired){ ms.wired = true; for(const [a,fn] of [['play',() => play()],['pause',() => stop()],['stop',() => stop()]]) try { ms.setActionHandler(a,fn); } catch(_){} }
+  } catch(_){}
+}
+document.addEventListener && document.addEventListener('visibilitychange', () => { if(playing) tick(); });   // going hidden: schedule the longer stretch at once, before the timers slow down
 async function play(){
   if(playing) return;
   try{
     if(!ctx) buildEngine();
+    keepAlive(true);
     await ctx.resume();
   }catch(err){ $('bar').textContent = 'audio is blocked in this browser'; return; }
   playing = true; loadBuiltin();
@@ -2258,12 +2285,12 @@ async function play(){
   const now = ctx.currentTime;
   E.master.gain.cancelScheduledValues(now); E.master.gain.setTargetAtTime(Math.pow(vals.vol/100,1.6),now,.05);
   E.noise.gain.setTargetAtTime(1,now,.1);
-  timer = setInterval(tick,40); tick();
+  lastTick = 0; slack = 0; timer = setInterval(tick,40); startClock(); tick();
   $('play').setAttribute('aria-pressed','true'); $('playLabel').textContent = '■ Stop'; $('log').innerHTML = ''; prevF = '';
 }
 function stop(){
   if(!playing) return;
-  playing = false; clearInterval(timer);
+  playing = false; clearInterval(timer); stopClock(); keepAlive(false);
   disposeGraph(G); G = null; uiQ = [];
   const now = ctx.currentTime;
   E.noise.gain.setTargetAtTime(0,now,.4);
@@ -2448,7 +2475,7 @@ function drawVu(){   // the level each layer is really putting out: its peak ove
 function frame(now){
   requestAnimationFrame(frame);
   // UI events queued by the scheduler, shown when they are actually heard
-  if(playing && uiQ.length){ const ct = ctx.currentTime; while(uiQ.length && uiQ[0].t <= ct) onBar(uiQ.shift()); }
+  if(playing && uiQ.length){ const ct = ctx.currentTime-(ctx.outputLatency || 0); while(uiQ.length && uiQ[0].t <= ct) onBar(uiQ.shift()); }
   if(now-lastDraw < (still ? 400 : 66)) return;
   if(radio){ const left = playing && !ending ? Math.max(0,Math.ceil(radioAt-ctx.currentTime)) : -1, txt = left<0 ? '' : 'next tape in '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'); if($('radioLeft').textContent!==txt) $('radioLeft').textContent = txt; }
   lastDraw = now;
@@ -2520,6 +2547,12 @@ function boot(data){
   else if(m) loadTape(parseInt(m[1],36));
   else newTape();
   requestAnimationFrame(frame);
+  if(/[?&]diag\b/.test(location.search || '')){   // ?diag in the address: a line of numbers about how playback is going on this device
+    const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99;background:#000;color:#fff;font:12px monospace;padding:4px 6px';
+    document.body.appendChild(d);
+    setInterval(() => { if(!ctx) return; const ps = ctx.playbackStats;
+      d.textContent = 'steps '+perf.steps+' late '+perf.late+' · longest stall '+perf.stall+' ms · ahead '+Math.round((.3+slack)*1000)+' ms · '+ctx.sampleRate+' Hz · buffer '+Math.round((ctx.baseLatency || 0)*1000)+' ms, out '+Math.round((ctx.outputLatency || 0)*1000)+' ms · clock '+(clock ? 'worker' : 'page')+(ps ? ' · underruns '+ps.underrunEvents+' ('+Math.round(ps.underrunDuration*1000)+' ms)' : ''); },1000);
+  }
 }
 window.claude?.hot?.snapshot?.(() => ({seed, bpm, vals:{...vals}, enabled:{...enabled}, forced:{...forced}, radio, tapeKind, mods:{...mods}, ovr:{...ovr}}));
 if(window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});

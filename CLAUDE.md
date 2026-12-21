@@ -39,6 +39,8 @@ cd tools && npm install        # once, only for junccheck.js (a real offline aud
 | `partcheck.js` | each of the twelve "change a part" options changes its own part, nothing else, and differs on a second press |
 | `junccheck.js` | events (drops, fills, sweeps) never come alone; needs `node-web-audio-api` |
 
+Add `?diag` to the address for a line of playback numbers on the device itself: steps scheduled late, the longest stall of the page, the lookahead, the output buffer, and underruns where the browser reports them (`ctx.playbackStats`).
+
 Browser tests in the session used a private viewer emulator (`tools/browser/look.py` with `act*.py` scripts). They will not run elsewhere, but they show what was asserted. Here, drive a real browser against the local server (Playwright works; click `#play` first, then wait several seconds for the recordings to load). Page globals such as `song`, `G`, `E`, `LV`, `ovr`, `mods`, `stateAt`, `seekBar` are reachable from the console.
 
 ## The one rule that matters most
