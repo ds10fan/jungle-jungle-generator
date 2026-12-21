@@ -1,4 +1,4 @@
-# Analysing and sorting samples for Daylight Reels (everything except drum breaks)
+# Analysing and sorting samples for Jungle Jungle Generator (everything except drum breaks)
 
 This is a guide to getting a new non-drum sample into the page: which of four bins it belongs in, what has to be measured for that bin, how I measured it for the samples already there, and what the page then works out by itself. Drum breaks are covered in `drum-break-analysis.md`.
 

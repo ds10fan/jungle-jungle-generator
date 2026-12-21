@@ -1,6 +1,6 @@
 # How the nine drum breaks were analysed
 
-This describes what I did with the nine break recordings you uploaded for Daylight Reels, the method for each step, and what came out. Nothing here was judged by ear: every result is a measurement, and the limits of that are listed at the end.
+This describes what I did with the nine break recordings you uploaded for Jungle Jungle Generator, the method for each step, and what came out. Nothing here was judged by ear: every result is a measurement, and the limits of that are listed at the end.
 
 ## What went in
 
