@@ -1,4 +1,4 @@
-# Daylight Reels
+# jungle-jungle-generator (the page is titled Daylight Reels)
 
 A generative tape-music player: one self-contained `index.html` (markup, styles, script) plus `samples/*.mp3`. A four-character tape code seeds a whole piece; the same code always plays the same piece. It runs on the Web Audio API with no build step and no dependencies.
 
