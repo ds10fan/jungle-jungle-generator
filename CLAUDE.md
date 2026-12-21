@@ -67,6 +67,9 @@ When a change is meant to leave tapes alone, prove it: compare `makeSong(seed)` 
 ## Concepts
 
 - **Form.** `S.macro` is the section order (A, B, X = bridge, A2 = A'), `S.secBars` 8 or 16. A' has A's chords and tune with ornaments. B has its own chords and a tune set against A's (`tuneB`, `S.bCon`). Intro 0 or 4 bars; outro 4 bars cut at a random sixteenth, layers ring out.
+- **B into A** (`S.baAt`, section code `BA`): on about half the tapes whose form has B, bridge, A, one bridge gives its place once to B with A's parts coming in by quarters: A's drums, then bass rhythm, then chord rhythm, bell pace and sample. `S.macro` is unchanged; `sectionAt` and `secTag` substitute the section.
+- **Planned samples.** `tapeSamples(S)` gives one recording for A and A' and another for B; `S.smpPlan` is the stretch of bars in the section where each plays. The listener's featured sample overrides both. `drawPads` fills the four play-by-hand buttons.
+- **Light machine** (`LIGHT`): on touch devices, or with `?light` (`?full` for the opposite), `combReverb` (a delay network) replaces both convolution reverbs. The convolution was about two thirds of the audio thread's work and caused underruns on a phone.
 - **Harmony styles** `S.harm`: `modal`, `plane` (parallel chords), `slip` (one chord slipped into another key), `fixed` (one recorded chord moved along the scale). Scales are seven random notes with constraints (`makeScale`).
 - **Tunes.** A one-bar cell (`motif`), developed into two bars, then a phrase of four to eight bars (`phrase`: sentence, period, arch, six, four).
 - **Levels.** Each layer in each four-bar block plays at 0 none, 1 light, 2 normal, 3 busy. The plan gives the full part (3) to one melodic layer at a time; the listener can override any square (`ovr`).
@@ -88,6 +91,9 @@ Sources and licences of the built-in recordings are listed in the page's About s
 The artifact is `index.html` plus its own files under `samples/`. Publishing replaces `index.html` (and any sample added or removed) through the artifact tooling, always against the artifact's current version. Keep `<meta name="claude:search">` in step with what the page does. Say "updated the artifact", not "published".
 
 ## Open points
+
+- The light reverb was matched to the convolution by level and decay time only.
+- Playing on with the screen off (silent audio element, media session, worker clock) is not confirmed on a phone.
 
 - B in another key on some tapes was offered as a stronger contrast and not done.
 - Two chords inside one bar is not supported outside the sequence bridge (the chord grid is whole bars).

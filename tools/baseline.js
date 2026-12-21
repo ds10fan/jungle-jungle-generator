@@ -1,3 +1,11 @@
+/* ?diag in the address: errors and playback numbers are also sent to the server that served the page, as requests for diag.gif that show up in its log */
+if(/[?&]diag\b/.test(location.search)){
+  window.diagSend = t => { try { new Image().src = 'diag.gif?'+encodeURIComponent(t)+'&'+Date.now(); } catch(_){} };
+  diagSend('ua '+navigator.userAgent+' | cores '+navigator.hardwareConcurrency+' | mem '+navigator.deviceMemory+' | '+innerWidth+'x'+innerHeight+'@'+devicePixelRatio);
+  addEventListener('error', e => diagSend('error '+e.message+' @'+e.lineno+':'+e.colno));
+  addEventListener('unhandledrejection', e => diagSend('rejection '+(e.reason && (e.reason.stack || e.reason.message) || e.reason)));
+}
+
 "use strict";
 /* ---------- helpers ---------- */
 function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -490,6 +498,13 @@ function makeSong(seed,M){
   // A tape that goes round only twice keeps two of its three bridges
   S.cycles = Math.max(2,Math.ceil(88/(S.macro.length*S.secBars))); S.endBars = S.cycles*S.macro.length*S.secBars; S.outro = 4; S.cut = 3+((iq()*11)|0);
   if(S.cycles<S.bridges.length) S.bridges = [S.bridges[0],S.bridges[iq()<.5 ? 1 : 2]];
+  // "B into A": on about half the tapes whose form allows it, one bridge gives up its place, once, to a section that is B with A's parts coming in one after another.
+  // Only where B comes before it and A or A' after
+  { const bq = mulberry32(seed ^ 0xa54ff53a), mc = S.macro, nSec = S.cycles*mc.length, spots = [];
+    for(let a=1;a<nSec-1;a++) if(mc[a%mc.length]==='X' && mc[(a-1)%mc.length]==='B' && ['A','A2'].includes(mc[(a+1)%mc.length])) spots.push(a);
+    const u = bq(), v = bq(); S.baAt = spots.length && u<.5 ? spots[(v*spots.length)|0] : -1; }
+  // the tape's two samples, one for A and one for B: each has its stretch of bars inside its section, half the section long, the same every time round
+  { const sq = mulberry32(seed ^ 0x9b05688c), spot = () => ({from:((sq()*3)|0)*S.secBars/4, len:S.secBars/2}); S.featPickB = sq(); S.smpPlan = {A:spot(), B:spot()}; }
   // ---- the listener's changes, part by part. "Another" steps through the others in an order of the tape's own; a rewritten part draws from a stream of its own
   if(M.lead){ const LK = ['synth','flute','pluck','whistle','reed','choir'], k = LK[(LK.indexOf(S.lv.mode==='always' ? 'choir' : S.leadKind)+M.lead)%LK.length];   // lead: the five instruments and the choir, in turn
     if(k==='choir') S.lv.mode = 'always'; else { if(S.lv.mode==='always') S.lv.mode = 'none'; S.leadKind = k; }
@@ -875,10 +890,23 @@ function leadMidi(S,ch,ev){ return ev.midi+(ch.sh || 0); }   // the pitch of a m
 const sour = (ch,m) => ch.pad.some(p => (((m-p)%12)+12)%12===1);
 let focusPick = 0, focus = 'all';   // which layer carries the busy part for these four bars; the others drop to a background role
 
+/* the light machine, for phones: there the reverb, a convolution, was two thirds of the work of the audio thread, and the sound broke up. In its place a network of
+   delays: eight damped combs behind four all-pass stages, mixed to the two sides with different signs. ?light and ?full in the address choose by hand */
+const LIGHT = /[?&]light\b/.test(location.search || '') || (!/[?&]full\b/.test(location.search || '') && matchMedia('(pointer: coarse)').matches);
+function combReverb(rt,cut,lvl){   // rt: seconds to fall by 60 dB; cut: where the damping of the highs begins
+  const inp = ctx.createGain(), out = ctx.createGain(), mg = ctx.createChannelMerger(2), nodes = [inp,out,mg]; inp.channelCount = 1; inp.channelCountMode = 'explicit'; out.gain.value = lvl;
+  let x = inp;
+  for(const t of [.0126,.01,.0077,.0051]){ const sum = ctx.createGain(), d = ctx.createDelay(.05), fb = ctx.createGain(), dry = ctx.createGain(), y = ctx.createGain(); d.delayTime.value = t; fb.gain.value = .5; dry.gain.value = -.5;
+    x.connect(sum); sum.connect(d); d.connect(fb); fb.connect(sum); sum.connect(dry); dry.connect(y); d.connect(y); x = y; nodes.push(sum,d,fb,dry,y); }
+  [.0329,.035,.0376,.04,.0419,.044,.0459,.0477].forEach((t,i) => { const d = ctx.createDelay(.2), f = ctx.createBiquadFilter(), g = ctx.createGain(), l = ctx.createGain(), r = ctx.createGain(); d.delayTime.value = t; f.type = 'highshelf'; f.frequency.value = cut; f.gain.value = -2.5; g.gain.value = Math.pow(10,-3*t/rt);   // a shelf only ever takes away, so the loop cannot grow
+    l.gain.value = i&1 ? -1 : 1; r.gain.value = i&2 ? -1 : 1; x.connect(d); d.connect(f); f.connect(g); g.connect(d); d.connect(l); d.connect(r); l.connect(mg,0,0); r.connect(mg,0,1); nodes.push(d,f,g,l,r); });
+  mg.connect(out); return {in:inp, out, nodes};
+}
 /* ---------- the machine: mix bus → wobbling tape delay → saturation → tone → out ---------- */
 function buildEngine(){
   const AC = window.AudioContext || window.webkitAudioContext;
-  ctx = new AC();
+  const phone = matchMedia('(pointer: coarse)').matches;   // on a phone a larger output buffer: fewer dropouts, and nothing here needs a quick response
+  try { ctx = new AC({latencyHint: phone ? 'playback' : 'interactive'}); } catch(_){ ctx = new AC(); }
   const e = {};
   const gain = v => { const g = ctx.createGain(); g.gain.value = v; return g; };
   const osc = (type,f) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; o.start(); return o; };
@@ -905,11 +933,13 @@ function buildEngine(){
   e.drop = gain(0); osc('sine',.27).connect(e.drop); e.drop.connect(e.trem.gain);
 
   // reverb: decaying noise that darkens as it fades
-  const len = Math.floor(ctx.sampleRate*3.4), ir = ctx.createBuffer(2,len,ctx.sampleRate);
+  const len = LIGHT ? 1 : Math.floor(ctx.sampleRate*3.4), ir = ctx.createBuffer(2,len,ctx.sampleRate);
   for(let c=0;c<2;c++){ const d = ir.getChannelData(c); let lp = 0;
     for(let i=0;i<len;i++){ const t = i/len, a = .55-.47*t; lp += ((Math.random()*2-1)-lp)*a; d[i] = lp*Math.pow(1-t,2.4)*1.6; } }
-  e.revIn = gain(1); e.rev = ctx.createConvolver(); e.rev.buffer = ir; e.revOut = gain(.5);
-  e.revIn.connect(e.rev); e.rev.connect(e.revOut); e.revOut.connect(e.pre);
+  e.revIn = gain(1); e.revOut = gain(.5);
+  if(LIGHT){ const cr = combReverb(4.5,9000,.1); e.revIn.connect(cr.in); cr.out.connect(e.revOut); }
+  else { e.rev = ctx.createConvolver(); e.rev.buffer = ir; e.revIn.connect(e.rev); e.rev.connect(e.revOut); }
+  e.revOut.connect(e.pre);
 
   // ping-pong echo with a dull feedback path
   e.dlyIn = gain(1); e.dL = ctx.createDelay(4); e.dR = ctx.createDelay(4);
@@ -985,11 +1015,14 @@ function buildSfx(g,S,gain){
     const pl = pan(-1), pr = pan(1); F.in.connect(hp); hp.connect(dl); dl.connect(pl); pl.connect(out); dl.connect(f1); f1.connect(dr); dr.connect(pr); pr.connect(out); dr.connect(f2); f2.connect(dl); out.connect(E.pre);
     F.set = (P,t) => { const s16 = 60/bpm/4; tgt(dl.delayTime,s16*P.time[0],t); tgt(dr.delayTime,s16*P.time[1],t); tgt(f1.gain,Math.min(.6,P.fb),t); tgt(f2.gain,Math.min(.6,P.fb),t); };
   } else {   // a much longer and darker room than the tape's own reverb
-    if(!E.deepIR){ const len = Math.floor(ctx.sampleRate*7), ir = ctx.createBuffer(2,len,ctx.sampleRate);
+    if(!E.deepIR && !LIGHT){ const len = Math.floor(ctx.sampleRate*7), ir = ctx.createBuffer(2,len,ctx.sampleRate);
       for(let c=0;c<2;c++){ const d = ir.getChannelData(c); let lp = 0; for(let i=0;i<len;i++){ const x = i/len; lp += ((Math.random()*2-1)-lp)*(.4-.34*x); d[i] = lp*Math.pow(1-x,3)*2.2; } }
       E.deepIR = ir; }
-    const hp = ctx.createBiquadFilter(), cv = ctx.createConvolver(), out = gain(.5*vals.rev/60); hp.type = 'highpass'; hp.frequency.value = 300; cv.buffer = E.deepIR; g.nodes.push(hp,cv);
-    F.in.connect(hp); hp.connect(cv); cv.connect(out); out.connect(E.pre); F.wet = out;
+    const hp = ctx.createBiquadFilter(), out = gain(.5*vals.rev/60); hp.type = 'highpass'; hp.frequency.value = 300; g.nodes.push(hp);
+    F.in.connect(hp);
+    if(LIGHT){ const cr = combReverb(9,6500,.07); hp.connect(cr.in); cr.out.connect(out); g.nodes.push(...cr.nodes); }
+    else { const cv = ctx.createConvolver(); cv.buffer = E.deepIR; g.nodes.push(cv); hp.connect(cv); cv.connect(out); }
+    out.connect(E.pre); F.wet = out;
     F.set = (P,t) => { tgt(hp.frequency,200+500*(1-P.depth),t); };
   }
   for(const [k] of LAYERS){ F.send[k] = gain(0); g.layers[k].connect(F.send[k]); F.send[k].connect(F.in); }
@@ -998,7 +1031,7 @@ function buildSfx(g,S,gain){
 /* set the effect for one bar: which layers feed it, how, and with which settings */
 function applySfx(g,S,sec,t0,d,sb,only){
   const F = g.sfx; if(!F) return [];
-  const P = sec==='B' ? S.sfx.B : S.sfx.A, on = only ? [only] : sec==='A' || sec==='O' ? S.sfx.A.on : sec==='B' ? S.sfx.B.on : sec==='A2' ? [...new Set([...S.sfx.A.on,...S.sfx.B.on])] : [];
+  const P = inB(sec) ? S.sfx.B : S.sfx.A, on = only ? [only] : sec==='A' || sec==='O' ? S.sfx.A.on : inB(sec) ? S.sfx.B.on : sec==='A2' ? [...new Set([...S.sfx.A.on,...S.sfx.B.on])] : [];
   const mode = only ? 'hold' : P.mode, amt = mode==='swell' ? .25+.25*(sb%4) : 1;
   for(const k in F.send){ const p = F.send[k].gain;
     if(!on.includes(k)) p.setTargetAtTime(0,t0,.05);
@@ -1359,8 +1392,9 @@ async function loadBuiltin(){
   const brkP = Promise.all(BRK.map(async ([url,name,bpm0,bars,a0,lvl,T,kinds]) => { try { const buf = await grab(url), d = buf.getChannelData(0); let pk = 0, at = 0;
     for(let i=0;i<d.length;i++){ const v = Math.abs(d[i]); if(v>pk) pk = v; } while(at<d.length && Math.abs(d[at])<pk*.03) at++;
     return {buf, off:at/buf.sampleRate-a0, name, bpm:bpm0, bars, lvl, T, kinds}; } catch(_){ return null; } }));   // off: how far this browser's decoder has shifted the sound
-  const got = await Promise.all(BUILTIN.map(async ([url,name,vox]) => { try { const buf = shrink(await grab(url)); return {name, buf, segs:slices(buf), vox:!!vox}; } catch(_){ return null; } }));
-  bank = got.filter(Boolean); bankState = 'ready'; paintBank(); paintFeat();
+  let line = Promise.resolve(); const turn = fn => (line = line.then(() => new Promise(r => setTimeout(r,0))).then(fn));   // one recording is analysed per task, so the scheduler's timer gets its turn in between
+  const got = await Promise.all(BUILTIN.map(async ([url,name,vox]) => { try { const raw = await grab(url); return await turn(() => { const buf = shrink(raw); return {name, buf, segs:slices(buf), vox:!!vox}; }); } catch(_){ return null; } }));
+  bank = got.filter(Boolean); bankState = 'ready'; paintBank(); paintFeat(); drawPads();
   brk = await brkP;
   await Promise.all(Object.keys(KIT).map(async k => { const set = []; for(const [url,midi] of KIT[k]){ try { set.push(kitSample(await grab(url),midi)); } catch(_){ } } kit[k] = set; }));
   kitOK = Object.keys(KIT).every(k => kit[k].length);
@@ -1454,7 +1488,7 @@ function collage(g,S,ch,s,sb,bis,t,d){
 }
 function paintBank(note){ const msg = note || (['idle','loading','ready'].includes(bankState) ? '' : 'the recordings could not be loaded: the tape plays without samples'); if(msg) logLine(msg); }
 /* one slice, as its tape plays it: whole, backwards, or stuttered on the eighths before it is let go */
-function samplePhrase(g,S,t,v,d,pan){
+function samplePhrase(g,S,t,v,d,pan,stopAt){   // stopAt: the moment it is cut off, however much of it is left
   const B = ownBank || bank; if(!B.length) return t;
   const vx = B.filter(c => c.vox), voice = vx.length>0 && v.clip<.35, L = voice ? vx : B, x = !vx.length ? v.clip : voice ? v.clip/.35 : (v.clip-.35)/.65;   // about a third of a tape's picks are voices
   let clip = L[Math.min(L.length-1,(x*L.length)|0)], sg = clip.segs[Math.min(clip.segs.length-1,(v.at*clip.segs.length)|0)];
@@ -1465,7 +1499,8 @@ function samplePhrase(g,S,t,v,d,pan){
   const hp = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter(), env = ctx.createGain(), p = ctx.createStereoPanner(), A = env.gain;
   const [hf,lf,lq] = sp.fx==='radio' ? [500,2600,2] : sp.fx==='room' ? [140,5000,.7] : [300,3400,.7];   // each speaker is a way of hearing: a radio, a room, a telephone
   hp.type='highpass'; hp.frequency.value=hf; lp.type='lowpass'; lp.frequency.value=lf; lp.Q.value=lq; p.pan.value = pan;
-  hp.connect(lp); lp.connect(env); env.connect(p); p.connect(g.layers.voice);
+  hp.connect(lp); lp.connect(env); p.connect(g.layers.voice);
+  if(stopAt){ const gate = ctx.createGain(); gate.gain.setTargetAtTime(0,stopAt-.012,.004); env.connect(gate); gate.connect(p); } else env.connect(p);
   const cut = (buf,when,off,l) => { const s = ctx.createBufferSource(); s.buffer = buf; s.playbackRate.value = rate; s.connect(hp); s.start(when,off,l); };
   let end = t+dur;
   A.setValueAtTime(0,t);
@@ -1480,27 +1515,35 @@ function samplePhrase(g,S,t,v,d,pan){
     cut(clip.buf,t1,sg.a,len); A.setTargetAtTime(lvl,t1,.006); end = t1+dur; A.setTargetAtTime(0,end-.06,.02);
   } else { cut(clip.buf,t,sg.a,len); A.setTargetAtTime(lvl,t,.008); A.setTargetAtTime(0,end-.06,.02); }
   showSaid({clip, sg}, clip.name, Math.floor(sg.a/60)+':'+String(Math.floor(sg.a%60)).padStart(2,'0')+(v.mode==='reverse' ? ', backwards' : v.mode==='chop' ? ', stuttered' : '')+(sp.whisper ? ', half speed' : '')+(sg.tune ? ', on '+NOTE[((Math.round(sg.tune+12*Math.log2(base)+key)%12)+12)%12] : ''), t);
-  return end;
+  return stopAt ? Math.min(end,stopAt) : end;
 }
 /* a sample the listener has asked for with the Different sample button. It belongs to the tape it was picked on: a new tape starts with only its own. While one is picked it comes back at every change point, whole, backwards or stuttered,
    and in the bars between it is cut into the song's own rhythm, tuned to the chord */
 let featured = null, featNow = null;   // featured: the listener's pick; featNow: what is featured in the bar being scheduled, theirs or the tape's own
-/* every tape also features one sample of its own, a recording that is not a voice, picked by the tape code: in the first quarter of the song and again in the last, not in between */
-function defaultFeat(S){
-  const B = ownBank || bank; if(!B.length) return null;
-  if(B.defKey!==S.seed){ const all = []; for(const clip of B) if(!clip.vox) for(const sg of clip.segs) if(sg.rms>=.03 && sg.b-sg.a>=.3) all.push({clip, sg});
-    B.defKey = S.seed; B.defQ = all.length ? all[Math.min(all.length-1,(S.featPick*all.length)|0)] : null; }
+/* every tape has two samples of its own, recordings that are not voices, picked by the tape code: one for A and A', another for B. Each is planned: it has its
+   stretch of bars inside its section (S.smpPlan). In the last quarter of B into A it is A's sample that plays */
+const sampleFit = sg => sg.rms>=.03 && sg.b-sg.a>=.3;
+function tapeSamples(S){
+  const B = ownBank || bank; if(!B.length) return {A:null, B:null};
+  if(B.defKey!==S.seed){ const all = []; for(const clip of B) if(!clip.vox) for(const sg of clip.segs) if(sampleFit(sg)) all.push({clip, sg});
+    const at = (list,x) => list.length ? list[Math.min(list.length-1,(x*list.length)|0)] : null, qa = at(all,S.featPick), rest = all.filter(q => qa && q.clip!==qa.clip);
+    B.defKey = S.seed; B.defQ = {A:qa, B:at(rest.length ? rest : all.filter(q => q!==qa),S.featPickB)}; }
   return B.defQ;
 }
-const featOn = (S,bar) => { const n = S.intro+S.endBars+S.outro; return bar<n*.25 || bar>=n*.75; };
+function plannedSample(S,sec,sb,mixA){
+  const k = sec==='BA' ? (mixA>=3 ? 'A' : 'B') : sec==='B' ? 'B' : sec==='A' || sec==='A2' ? 'A' : ''; if(!k) return null;
+  const w = S.smpPlan[k]; return (sec==='BA' && k==='A') || (sb>=w.from && sb<w.from+w.len) ? tapeSamples(S)[k] : null;
+}
 const sliceAt = sg => Math.floor(sg.a/60)+':'+String(Math.floor(sg.a%60)).padStart(2,'0');
 let lastSmp = null;   // the sample last heard
-function paintFeat(){   // under the log: the sample last heard, with two things to do with it
+function paintFeat(){   // above the log, where it does not move as the log grows: the sample last heard, with two things to do with it. The buttons come first, so the names after them do not push them about
   const box = $('smpLine'), btn = (text,fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = text; b.addEventListener('click', fn); box.appendChild(b); box.append(' '); };
-  box.textContent = featured ? 'Featured by you, all through this tape: '+featured.clip.name+' at '+sliceAt(featured.sg)+'. ' : '';
+  box.textContent = '';
+  if(lastSmp){ const q = lastSmp; if(!(featured && featured.sg===q.sg)) btn('More of it',() => { featured = null; setFeatured(q); }); btn('Play it alone',() => sampleAlone(q)); }
   if(featured) btn('Stop featuring it',() => setFeatured(null));
-  if(lastSmp){ const q = lastSmp; box.append('Last sample heard: '+q.clip.name+' at '+sliceAt(q.sg)+'. '); if(!(featured && featured.sg===q.sg)) btn('More of it',() => { featured = null; setFeatured(q); }); btn('Play it alone',() => sampleAlone(q)); }
-  else if(!featured) box.append('When a sample plays, it is named here, and you can ask for more of it or hear it alone.');
+  if(lastSmp) box.append('Last sample heard: '+lastSmp.clip.name+' at '+sliceAt(lastSmp.sg)+'. ');
+  if(featured) box.append('Featured by you, all through this tape: '+featured.clip.name+' at '+sliceAt(featured.sg)+'.');
+  if(!lastSmp && !featured) box.append('When a sample plays, it is named here, and you can ask for more of it or hear it alone.');
 }
 /* a sample alone, and big: at the next bar line the band stops for one or two bars and the slice plays whole, loud, in the middle, with extra reverb;
    if it is over well before the band comes back, it sounds once more an octave lower */
@@ -1512,6 +1555,25 @@ function sampleAlone(q){
   chop(G,q,t1,gap,1,1,0);
   if(len<gap-8*d) chop(G,q,t1+gap/2,gap/2,.5,.8,0);
   setTimeout(() => { if(playing) logLine('the band stops for '+(bars===1 ? 'a bar' : 'two bars')+': '+q.clip.name+' alone'); },Math.max(0,(t1-ctx.currentTime)*1000));
+}
+/* four recordings to play by hand: the tape code picks them, and the first button picks four others at random */
+let pads = [];
+function drawPads(fresh){
+  const B = ownBank || bank, all = []; for(const clip of B) for(const sg of clip.segs) if(sampleFit(sg)) all.push({clip, sg});
+  const rq = fresh ? Math.random : mulberry32(seed ^ 0xbb67ae85); pads = [];
+  for(let i=0;i<4 && all.length;i++) pads.push(all.splice((rq()*all.length)|0,1)[0]);
+  paintPads();
+}
+async function playPad(q){
+  if(!playing) await play(); if(!playing || !G) return;
+  chop(G,q,ctx.currentTime+.03,q.sg.b-q.sg.a,1,.9,0); logLine('sample played by hand: '+q.clip.name+' at '+sliceAt(q.sg)); lastSmp = q; paintFeat();
+}
+function paintPads(){
+  const row = $('smpBtns'); if(!row || !row.appendChild) return; row.textContent = '';
+  const btn = (text,fn,wide) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = text; if(wide && b.style) b.style.cssText = 'width:11em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; b.addEventListener('click', fn); row.appendChild(b); };
+  if(!pads.length){ row.textContent = bankState==='ready' ? 'no recordings' : 'The recordings load when you press Play.'; return; }
+  btn('Four others',() => drawPads(true));
+  for(const q of pads) btn(q.clip.name+' '+sliceAt(q.sg),() => playPad(q),true);
 }
 function setFeatured(q){ featured = q && !(featured && featured.sg===q.sg) ? q : null; paintFeat(); }
 function featHook(g,S,ch,s,sb,t,d){   // every other bar, on the tape's own collage rhythm: short cuts that walk through the sample
@@ -1692,13 +1754,14 @@ function planBlock(i){
   }
   return arrPlan[i];
 }
+const inB = sec => sec==='B' || sec==='BA';   // B into A is B's chords and tune
 /* which section a bar belongs to. hopeful: before the recordings have loaded, assume they will */
 function sectionAt(bar,hopeful){
   const S = song; if(bar<S.intro) return {si:-1, sec:'I', X:'', sb:bar, mb:0};
   const mb = bar-S.intro;
   if(mb>=S.endBars+S.outro) return {si:-2, sec:'E', X:'', sb:0, mb};                                   // after the end
   if(mb>=S.endBars) return {si:S.endBars/S.secBars, sec:'O', X:'', sb:mb-S.endBars, mb};               // the outro: A's material once more
-  const si = Math.floor(mb/S.secBars), sec = S.macro[si%S.macro.length], X0 = sec==='X' ? S.bridges[Math.floor(si/S.macro.length)%S.bridges.length] : '';
+  const si = Math.floor(mb/S.secBars), sec = si===S.baAt ? 'BA' : S.macro[si%S.macro.length], X0 = sec==='X' ? S.bridges[Math.floor(si/S.macro.length)%S.bridges.length] : '';
   const missing = hopeful && bankState!=='ready' ? false : (X0==='sampler' && !kitOK) || (X0==='collage' && !(ownBank || bank).length);
   return {si, sec, X:missing ? S.bridge : X0, sb:mb%S.secBars, mb};
 }
@@ -1712,7 +1775,7 @@ function stateAt(bar,hopeful){
   for(const k of MUSIC) if(forced[k]) c[k] = true;
   if(S.harm==='fixed' && !isX) c.chord = true;   // a tape built on one recorded chord keeps it sounding
   // of the layers that could be busy, one is: a held layer if the listener holds one, else the plan's pick, and now and then none
-  const busy = ['lead','bell','chord','pad'].filter(k => c[k] && (k!=='pad' || ['pulse','stab'].includes(sec==='B' ? S.padRhythmB : S.padRhythm))), held = busy.filter(k => forced[k]), pool3 = busy.concat(busy,'rest');
+  const busy = ['lead','bell','chord','pad'].filter(k => c[k] && (k!=='pad' || ['pulse','stab'].includes(inB(sec) ? S.padRhythmB : S.padRhythm))), held = busy.filter(k => forced[k]), pool3 = busy.concat(busy,'rest');
   const f = X==='counter' || X==='drive' || X==='pedal' ? 'all' : X==='fifths' ? 'lead' : held.length ? held[bar%held.length] : busy.length ? pool3[Math.min(pool3.length-1,(P.pick*pool3.length)|0)] : 'rest';
   // levels. Drums: a light, a normal or a busy pattern. Bass: downbeats only, its line, or its line with octave notes between. The others: their background
   // part quietly, their background part, or their full part (the busy part)
@@ -1725,7 +1788,7 @@ function stateAt(bar,hopeful){
 
 /* the chord a bar starts on, whatever section it is in */
 function chordAtBar(bar){
-  const S = song, {sec, X, sb} = sectionAt(bar), XD = S.X[X], isX = sec==='X', isB = sec==='B';
+  const S = song, {sec, X, sb} = sectionAt(bar), XD = S.X[X], isX = sec==='X', isB = inB(sec);
   const chs = XD ? XD.chords : isX ? S.chordsX : isB ? S.chordsB : S.chords, cb = XD ? XD.cb : isX ? S.chordBarsX : isB ? S.chordBarsB : S.chordBars;
   return XD && XD.grid ? XD.chords[XD.grid[(sb*2)%XD.grid.length]] : chs[Math.floor(sb/cb)%chs.length];
 }
@@ -1743,7 +1806,7 @@ function announce(g,S,who,bar,t0,d,x){
     }
     else if(k==='bass'){ bassNote(g,S,nc.bass+12,at(10),1.5*d,.6); bassNote(g,S,nc.bass+fifthOf(nc.bass,7,nc),at(12),1.5*d,.65); bassNote(g,S,nc.bass+12,at(14),1.5*d,.7); }
     else if(k==='lead'){
-      const e0 = (sectionAt(bar+1).sec==='B' ? S.motifsB : S.motifs).A.find(Boolean), L = S.ladder, i0 = e0 ? e0.idx : 3, dir = i0>=2 ? -1 : 1;   // two notes that step into the tune's first
+      const e0 = (inB(sectionAt(bar+1).sec) ? S.motifsB : S.motifs).A.find(Boolean), L = S.ladder, i0 = e0 ? e0.idx : 3, dir = i0>=2 ? -1 : 1;   // two notes that step into the tune's first
       leadNote(g,S,L[clamp(i0+2*dir,0,L.length-1)]+sh,at(12),1.7*d,.6); leadNote(g,S,L[clamp(i0+dir,0,L.length-1)]+sh,at(14),1.7*d,.7);
     }
     else if(k==='bell'){ if(S.alt==='acid' || S.alt==='mid'){ for(let s=12;s<16;s++) (S.alt==='mid' ? midStep : acidStep)(g,S,nc,s,at(s),d,true); } else nc.bell.slice(0,3).forEach((m,i) => bellNote(g,S,m,at(10+i*2),.45+.12*i)); }
@@ -1773,7 +1836,9 @@ function introStep(g,S,s,bar,t0,d){
 }
 function scheduleStep(n,t0){
   const S = song, g = G, d = 60/bpm/4;
-  const s = n%16, bar = Math.floor(n/16), SA = sectionAt(bar), mb = SA.mb, bis = mb%8, si = SA.si, sec = SA.sec, isB = sec==='B', isX = sec==='X', X = SA.X, XD = S.X[X], sb = SA.sb;
+  const s = n%16, bar = Math.floor(n/16), SA = sectionAt(bar), mb = SA.mb, bis = mb%8, si = SA.si, sec = SA.sec, isB = inB(sec), isX = sec==='X', X = SA.X, XD = S.X[X], sb = SA.sb;
+  // B into A: B all through, and in its second, third and last quarter A's drums, then A's bass rhythm, then A's chord rhythm, bell pace and sample take over
+  const mixA = sec==='BA' ? Math.floor(sb*4/S.secBars) : 0, drB = isB && mixA<1, bsB = isB && mixA<2, pdB = isB && mixA<3;
   if(sec==='I'){ introStep(g,S,s,bar,t0,d); return; }
   if(sec==='E') return;
   let spread = false;
@@ -1783,8 +1848,9 @@ function scheduleStep(n,t0){
   keyNow = ch.key || (sh ? S.scale.map(q => (((q+sh)%12)+12)%12) : S.scale);
   if(s===0){
     const st = stateAt(bar), note = [];   // note: what the log will say about this bar
-    featNow = featured || (featOn(S,bar) ? defaultFeat(S) : null);
-    if((featNow && featNow.sg)!==g.featWas){ note.push(featNow ? 'featured sample: '+featNow.clip.name : 'the featured sample rests until the last quarter of the song'); g.featWas = featNow && featNow.sg; }
+    featNow = featured || plannedSample(S,sec,sb,mixA);
+    if((featNow && featNow.sg)!==g.featWas){ note.push(featNow ? (featured ? 'featured sample: ' : 'the sample of '+(inB(sec) && mixA<3 ? 'B' : 'A')+': ')+featNow.clip.name : 'the sample rests'); g.featWas = featNow && featNow.sg; }
+    if(sec==='BA' && sb%(S.secBars/4)===0) note.push(['B into A: B once more, and A\'s parts come in one after another','A\'s drums come in','A\'s bass rhythm comes in','A\'s chord rhythm, bell pace and sample come in'][mixA]);
     cur = st.cur; focus = st.focus; LV = st.lv; g.inB = isB;
     if(!ending) for(const k of MUSIC){ const v = enabled[k] ? (LV[k]===1 && k!=='drum' && k!=='bass' ? .6 : 1) : 0; if(g.lg[k]!==v){ g.layers[k].gain.setTargetAtTime(v,t0,.03); g.lg[k] = v; } }   // a layer playing lightly is also quieter
     const rad = X==='radio', r = fxRng, pan = (r()<.5?-1:1)*(.4+r()*.5), bd = 16*d;
@@ -1816,9 +1882,9 @@ function scheduleStep(n,t0){
         const from = r3<.5 ? 8 : 12, M = g.bus.gain;
         M.setTargetAtTime(0,t0+from*d,.005); M.setTargetAtTime(1,t0+bd-.004,.003);
         if(wantVoice || r4<.3){
-          const a = S.voice[(r4*S.voice.length)|0], vp = (r5-.5)*1.2, said = samplePhrase(g,S,t0+from*d,a,d,vp), o = S.voice.filter(x => x.who!==a.who);
+          const a = S.voice[(r4*S.voice.length)|0], vp = (r5-.5)*1.2, said = samplePhrase(g,S,t0+from*d,a,d,vp,t0+bd), o = S.voice.filter(x => x.who!==a.who);
           if(o.length && r3>.65) samplePhrase(g,S,Math.max(t0+bd+2*d,said+.15),{...o[(r5*o.length)|0], free:true},d,-vp);   // a second slice answers once the first has finished
-          cur.voice = true; note.push('the band drops to the bar line, a sample in the gap');
+          cur.voice = true; note.push('the band drops to the bar line, a sample in the gap');   // the sample in the gap is cut off where the band comes back
         } else { swoosh(g,t0+from*d,(16-from)*d,'reverse',pan,r5); cur.fx = true; note.push('the band drops to the bar line under a reverse swell'); }
         J.land = {thump:true, rot:true};
       } else if(rec==='fill'){
@@ -1847,11 +1913,11 @@ function scheduleStep(n,t0){
     }
     if(rad && bar%2===1 && r()<.8){ const a = S.voice[(r()*S.voice.length)|0]; samplePhrase(g,S,t0+2*d,a,d,(r()-.5)*1.2); cur.voice = true; }   // in the radio bridge the found sound talks over the band throughout
     // the drums' bar: a variant of the section's groove, moved on by every pattern change, or a fill
-    const DR = S.drums, isF = X==='fifths', dset = (isF ? DR.X : isB ? DR.B : DR.A)[st.dl || 2];   // the sequence bridge has drums of its own
+    const DR = S.drums, isF = X==='fifths', dset = (isF ? DR.X : drB ? DR.B : DR.A)[st.dl || 2];   // the sequence bridge has drums of its own
     const dix = [0,1,0,2][sb%4]+J.rot+(sec==='A2' ? 1 : 0);
-    g.dbar = fillKind>=0 ? (isB ? DR.fillsB : DR.fillsA)[fillKind] : dset[dix%dset.length];
-    const ownB = isB && DR.sm && DR.sm.biB!==undefined; g.sbi = DR.sm ? (isF ? DR.sm.biX : ownB ? DR.sm.biB : DR.sm.bi) : -1;
-    const sset = DR.sm && brk[g.sbi] && X!=='halftime' ? DR.sm[isF ? 'X' : isB ? 'B' : 'A'][st.dl || 2] : null;   // the sampled break, once it has loaded; until then, and where a tape keeps to its synthesised drums, the bar above
+    g.dbar = fillKind>=0 ? (drB ? DR.fillsB : DR.fillsA)[fillKind] : dset[dix%dset.length];
+    const ownB = drB && DR.sm && DR.sm.biB!==undefined; g.sbi = DR.sm ? (isF ? DR.sm.biX : ownB ? DR.sm.biB : DR.sm.bi) : -1;
+    const sset = DR.sm && brk[g.sbi] && X!=='halftime' ? DR.sm[isF ? 'X' : drB ? 'B' : 'A'][st.dl || 2] : null;   // the sampled break, once it has loaded; until then, and where a tape keeps to its synthesised drums, the bar above
     g.sbar = sset ? (fillKind>=0 ? (isF ? DR.sm.fillsX : ownB ? DR.sm.fillsB : DR.sm.fills)[fillKind%2+(sset[0].n===16 ? 2 : 0)] : sset[dix%sset.length]) : null;
     if(sb===0 && isF && cur.drum) note.push('drums of the bridge: '+(sset ? 'the "'+BRK[g.sbi][1]+'" break' : DR.xName));
     if(sb===0 && sset && cur.drum && DR.sm.biB!==undefined && (isB || sec==='A' || sec==='A2')) note.push('drums: the "'+BRK[g.sbi][1]+'" break');
@@ -1859,26 +1925,26 @@ function scheduleStep(n,t0){
     if(g.voxLead && sb===0) note.push('the lead is sung by a choir on "aah"');
     const fxOn = applySfx(g,S,sec,t0,d,sb);
     if(S.atmos) g.wash.gain.setTargetAtTime(cur.drum ? 0 : .22,t0,cur.drum ? .08 : .5);
-    if(sb===0 && fxOn.length) note.push(SFXN[S.sfx.kind]+' on '+fxOn.map(k => LNAME(k).toLowerCase()).join(' and ')+({throw:', thrown onto the last beat of each bar', swell:', rising through each four bars'}[(sec==='B' ? S.sfx.B : S.sfx.A).mode] || ''));
+    if(sb===0 && fxOn.length) note.push(SFXN[S.sfx.kind]+' on '+fxOn.map(k => LNAME(k).toLowerCase()).join(' and ')+({throw:', thrown onto the last beat of each bar', swell:', rising through each four bars'}[(isB ? S.sfx.B : S.sfx.A).mode] || ''));
     if(XD && XD.sampled) cur.voice = true;
     uiQ.push({t:t0, bar, sec, x:X, f:focus, act:{...cur}, sb, chs, ci:XD && XD.grid ? XD.grid[(sb*2)%XD.grid.length] : Math.floor(sb/cb)%chs.length, key:keyNow, ev:note, quiet:st.breakdown, dl:st.dl, rest:st.rest});
   }
   const t = t0+(s%2 ? S.swing*d : 0), lit = k => LV[k]>=3;
   if(cur.pad){
-    const pv = sec==='A2' ? ch.pad.slice(1).concat(ch.pad[0]+12) : ch.pad, R = isB ? S.padRhythmB : S.padRhythm;
+    const pv = sec==='A2' ? ch.pad.slice(1).concat(ch.pad[0]+12) : ch.pad, R = pdB ? S.padRhythmB : S.padRhythm;
     if(XD && XD.grid){ const L = s%8===0 ? XD.start[(sb*2+(s>>3))%XD.start.length] : 0; if(L) pv.forEach((m,i) => padNote(g,S,m,t+i*.03,L*8*d,Math.min(S.padAttack,L*8*d*.4),S.padRelease)); }   // each chord of a sequence, for as long as it lasts
     else if(X==='counter'){ const ev = XD.v.pad[sb*16+s]; if(ev) padNote(g,S,ev.midi,t,ev.len*d,.02,.5,1.7*ev.vel); }   // in the fugato the pads are one voice among four
     else if(X==='drive'){ if(XD.padHits.includes(s)) pv.forEach((m,i) => padNote(g,S,m,t+i*.012,d*1.2,.006,.35,1.3)); }   // stabs on the pedal's accents
     else if(R==='held' || X==='drift' || (R!=='swell' && !lit('pad'))){ if(s===0 && sb%cb===0) pv.forEach((m,i) => padNote(g,S,m,t+i*.035,cb*16*d,S.padAttack,S.padRelease)); }
     else if(R==='swell'){ if(s===0) pv.forEach((m,i) => padNote(g,S,m,t+i*.02,16*d*.92,16*d*.85,.25)); }   // reverse-tape swell each bar
-    else { const PP = isB && S.padPulseB || S.padPulse, st = R==='stab'; for(const o of [0,.5]) if(PP.includes(s+o)) pv.forEach((m,i) => padNote(g,S,m,t+o*d+i*.012,st ? d*1.2 : d*3,st ? .006 : .03,st ? .35 : .6,st ? 1.3 : 1)); }   // (a half step: a sixteenth of the break on a jungle tape)
+    else { const PP = pdB && S.padPulseB || S.padPulse, st = R==='stab'; for(const o of [0,.5]) if(PP.includes(s+o)) pv.forEach((m,i) => padNote(g,S,m,t+o*d+i*.012,st ? d*1.2 : d*3,st ? .006 : .03,st ? .35 : .6,st ? 1.3 : 1)); }   // (a half step: a sixteenth of the break on a jungle tape)
   }
   if(spread && enabled.voice && !(XD && XD.sampled) && sampleChordSpread(g,S,ch,t0,d,(bar*.137)%1,Math.min(2.6,12*d))){ const u = uiQ[uiQ.length-1]; u.act.voice = true; u.ev.push('the chord, spread over samples'); }   // sometimes the chord arrives as a spread of samples
   if(cur.chord){ const R = S.chd.rhythm; for(const o of [0,.5]){ const hit = R.indexOf(s+o); if(hit>=0 && (lit('chord') || (hit===0 && sb%cb===0))) recordedChord(g,S,ch,t+o*d,Math.min(5,((R[(hit+1)%R.length]-s-o+16)%16 || 16)*d*.95),bar,ch.own || keyNow); } }   // recorded chords, each held until the next
   if(cur.bass && X==='solo'){ for(const h of XD.bass[(sb%4)*16+s]) bassNote(g,S,h.midi,t,h.len*d,h.vel); }   // overlapping entries of the motive
   else if(cur.bass && X==='counter'){ const ev = XD.v.bass[sb*16+s]; if(ev) bassNote(g,S,ev.midi,t,ev.len*d,ev.vel); }
-  else if(cur.bass){ if(LV.bass===3 && s%4===2 && !(XD ? XD.bassPat : isX ? S.bassPatX : isB ? S.bassPatB : S.bassPat)[s]){ const b0 = X==='pedal' || X==='drive' ? S.pedal : ch.bass; bassNote(g,S,b0+12,t,1.5*d,.5); }   // busy: octave notes between the notes of its line
-    const h = LV.bass===1 && s ? null : (XD ? XD.bassPat : isX ? S.bassPatX : isB ? S.bassPatB : S.bassPat)[s]; if(h && !(h.half && !(XD && XD.start && XD.start[(sb*2+1)%XD.start.length]))){ const b0 = X==='pedal' || X==='drive' ? S.pedal : ch.bass; bassNote(g,S,b0+fifthOf(b0,h.off,b0===ch.bass ? ch : null),t+(h.late || 0)*d,h.len*d,h.vel); } }
+  else if(cur.bass){ if(LV.bass===3 && s%4===2 && !(XD ? XD.bassPat : isX ? S.bassPatX : bsB ? S.bassPatB : S.bassPat)[s]){ const b0 = X==='pedal' || X==='drive' ? S.pedal : ch.bass; bassNote(g,S,b0+12,t,1.5*d,.5); }   // busy: octave notes between the notes of its line
+    const h = LV.bass===1 && s ? null : (XD ? XD.bassPat : isX ? S.bassPatX : bsB ? S.bassPatB : S.bassPat)[s]; if(h && !(h.half && !(XD && XD.start && XD.start[(sb*2+1)%XD.start.length]))){ const b0 = X==='pedal' || X==='drive' ? S.pedal : ch.bass; bassNote(g,S,b0+fifthOf(b0,h.off,b0===ch.bass ? ch : null),t+(h.late || 0)*d,h.len*d,h.vel); } }
   if(cur.drum && X==='solo'){
     const q = XD.order[(sb>>3)%2][sb%8]*16+s, j = () => (Math.random()-.5)*.006, h = XD.h[q];
     if(XD.k[q]) kick(g,S,t+j(),XD.k[q]);
@@ -1906,8 +1972,8 @@ function scheduleStep(n,t0){
   else if(cur.bell && S.alt==='wobble') wobStep(g,S,ch,s,bar,t,d,lit('bell'));        // or a wobble bass
   else if(cur.bell && X==='drive'){ const ev = XD.bell[(sb>>2)%4][(sb%4)*16+s]; if(ev) bellNote(g,S,ev.midi,t,ev.vel); }
   else if(cur.bell && X==='pedal'){ if(n%2===0) bellNote(g,S,ch.bell[(n>>1)%ch.bell.length],t,.45+Math.random()*.25); }   // running arpeggio
-  else if(cur.bell && n%((X==='drift' || !lit('bell')) ? (isB ? S.bellEveryB : S.bellEvery)*2 : (isB ? S.bellEveryB : S.bellEvery))===0){
-    const be = (isB ? S.bellEveryB : S.bellEvery)*(X==='drift' ? 2 : 1), rot = g.junc ? g.junc.rot : 0, idx = S.bellSeq[(Math.floor(n/be)+rot*2)%S.bellSeq.length];
+  else if(cur.bell && n%((X==='drift' || !lit('bell')) ? (pdB ? S.bellEveryB : S.bellEvery)*2 : (pdB ? S.bellEveryB : S.bellEvery))===0){
+    const be = (pdB ? S.bellEveryB : S.bellEvery)*(X==='drift' ? 2 : 1), rot = g.junc ? g.junc.rot : 0, idx = S.bellSeq[(Math.floor(n/be)+rot*2)%S.bellSeq.length];
     if(idx!==null) bellNote(g,S,ch.bell[(idx+Math.floor(bar/8)+rot)%ch.bell.length],t,.6+Math.random()*.4);   // voicing rotates each phrase
   }
   if(cur.lead && X==='counter'){ const ev = XD.v.lead[sb*16+s]; if(ev) leadNote(g,S,ev.midi,t,ev.len*d,ev.vel); }
@@ -1931,16 +1997,20 @@ function scheduleStep(n,t0){
        }
     }
   }
-  if(featNow && !isX && enabled.voice){ featHook(g,S,ch,s,sb,t,d); if(s===0 && sb%2===1){ const u = uiQ[uiQ.length-1]; u.act.voice = true; if(sb%4===1) u.ev.push('the featured sample is cut into the rhythm'); } }
+  if(featNow && !isX && enabled.voice){ featHook(g,S,ch,s,sb,t,d); if(s===0 && sb%2===1){ const u = uiQ[uiQ.length-1]; u.act.voice = true; if(sb%4===1) u.ev.push('the sample is cut into the rhythm'); } }
   if(X==='sampler') sampledBand(g,S,ch,s,bis,bar,t,d);
   else if(X==='collage') collage(g,S,ch,s,sb,bis,t,d);
 }
 const RADIO = 180;
 function nextTape(){ fadeTc = 1.5; newTape(); fadeTc = .07; logLine('Radio: a new tape fades in over the last one.'); }   // the old tape's notes and echoes fade over a few seconds while the new one starts
+let lastTick = 0, slack = 0;
+const perf = {late:0, stall:0, steps:0};   // what the scheduler has seen; shown with ?diag in the address
 function tick(){
   if(!playing) return;
   if(radio && !ending && ctx.currentTime>=radioAt){ nextTape(); return; }
-  const ahead = document.hidden ? 1.8 : .3;
+  const nowMs = Date.now(), gap = lastTick ? (nowMs-lastTick)/1000 : 0; lastTick = nowMs;
+  if(gap>.12){ slack = Math.min(1.2,Math.max(slack,gap*1.5)); if(gap*1000>perf.stall) perf.stall = Math.round(gap*1000); } else slack = Math.max(0,slack-.002);   // after a stall of the page, schedule further ahead for a while
+  const ahead = document.hidden ? 1.8 : .3+slack;
   while(nextTime < ctx.currentTime+ahead){
     if(pendingBar!==null && step%16===0){ step = pendingBar*16; pendingBar = null; pendingSec = null; }
     if(pendingSong && step%16===0){ const S = pendingSong, snd = pendingSounds; pendingSong = null; pendingSounds = false; if(snd) disposeGraph(G); adopt(S); if(snd){ G = buildSongGraph(song); applyVals(.05); } }   // a changed part takes over on the bar line
@@ -1948,6 +2018,7 @@ function tick(){
     if(pendingSec!==null && step%16===0){ step = (song.intro+pendingSec*song.secBars)*16; pendingSec = null; }
     if(ending) break;
     if(step>=(song.intro+song.endBars+song.outro-1)*16+song.cut){ endSong(nextTime); break; }
+    perf.steps++; if(nextTime<ctx.currentTime) perf.late++;
     scheduleStep(step,nextTime); nextTime += 60/bpm/4; step++; }
   if(ending && ctx.currentTime>endAt+(radio ? 4 : 7)){ if(radio) nextTape(); else { stop(); $('bar').textContent = 'The tape has ended. Press Play to hear it again, or take a new one.'; } }
 }
@@ -1970,9 +2041,9 @@ function restartSong(){
   step = startBar*16; startBar = 0; pendingBar = null; pendingSong = null; pendingSounds = false; ending = false; uiQ = []; nextTime = ctx.currentTime+.25; radioAt = ctx.currentTime+RADIO;
 }
 /* ---------- cues: jump sections, fire events ---------- */
-const secTag = a => { const M = song.macro, k = M[a%M.length]; return k==='X' ? 'X:'+song.bridges[Math.floor(a/M.length)%song.bridges.length] : k; };
+const secTag = a => { const M = song.macro, k = a===song.baAt ? 'BA' : M[a%M.length]; return k==='X' ? 'X:'+song.bridges[Math.floor(a/M.length)%song.bridges.length] : k; };
 const bridgeName = k => (song && song.X[k] && song.X[k].name) || BRIDGE[k].name;   // a sequence bridge is named after its kind
-const SEC_LABEL = k => k==='A2' ? "A'" : k[0]==='X' ? 'Bridge · '+bridgeName(k.slice(2)) : k;
+const SEC_LABEL = k => k==='BA' ? 'B into A' : k==='A2' ? "A'" : k[0]==='X' ? 'Bridge · '+bridgeName(k.slice(2)) : k;
 let secEls = {};
 function renderCues(){
   const row = $('secBtns'); row.innerHTML = ''; secEls = {}; pendingSec = null;
@@ -2028,10 +2099,30 @@ for(const [label,fn] of FX){
   b.addEventListener('click', async () => { if(!playing) await play(); if(playing && G) fn(); });
   $('fxBtns').appendChild(b);
 }
+/* ---------- playing on with the screen off ----------
+   A hidden page's timers are slowed, so the scheduler is also driven from a worker, whose timer is not. And a phone lets a page go on sounding with the screen
+   off only if it is playing media: a silent looping audio element says so, and the media session gives the lock screen its play and stop */
+let clock = null, hush = null;
+function startClock(){ if(clock) return; try { clock = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),40)'],{type:'text/javascript'}))); clock.onmessage = tick; clock.onerror = () => { clock = null; }; } catch(_){ clock = null; } }
+function stopClock(){ if(clock){ try { clock.terminate(); } catch(_){} clock = null; } }
+function keepAlive(on){
+  try {
+    if(!hush){ const n = 8000*10, b = new Uint8Array(44+n), v = new DataView(b.buffer), str = (o,t) => { for(let i=0;i<t.length;i++) b[o+i] = t.charCodeAt(i); };   // ten seconds of silence as a WAV file
+      str(0,'RIFF'); v.setUint32(4,36+n,true); str(8,'WAVEfmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,8000,true); v.setUint32(28,8000,true); v.setUint16(32,1,true); v.setUint16(34,8,true); str(36,'data'); v.setUint32(40,n,true); b.fill(128,44);
+      hush = new Audio(URL.createObjectURL(new Blob([b],{type:'audio/wav'}))); hush.loop = true; }
+    if(on){ if(navigator.audioSession) navigator.audioSession.type = 'playback'; const p = hush.play(); if(p && p.catch) p.catch(() => {}); } else hush.pause();
+    const ms = navigator.mediaSession; if(!ms) return;
+    if(on && window.MediaMetadata) ms.metadata = new MediaMetadata({title:'Daylight Reels'});
+    ms.playbackState = on ? 'playing' : 'paused';
+    if(!ms.wired){ ms.wired = true; for(const [a,fn] of [['play',() => play()],['pause',() => stop()],['stop',() => stop()]]) try { ms.setActionHandler(a,fn); } catch(_){} }
+  } catch(_){}
+}
+document.addEventListener && document.addEventListener('visibilitychange', () => { if(playing) tick(); });   // going hidden: schedule the longer stretch at once, before the timers slow down
 async function play(){
   if(playing) return;
   try{
     if(!ctx) buildEngine();
+    keepAlive(true);
     await ctx.resume();
   }catch(err){ $('bar').textContent = 'audio is blocked in this browser'; return; }
   playing = true; loadBuiltin();
@@ -2039,12 +2130,12 @@ async function play(){
   const now = ctx.currentTime;
   E.master.gain.cancelScheduledValues(now); E.master.gain.setTargetAtTime(Math.pow(vals.vol/100,1.6),now,.05);
   E.noise.gain.setTargetAtTime(1,now,.1);
-  timer = setInterval(tick,40); tick();
+  lastTick = 0; slack = 0; timer = setInterval(tick,40); startClock(); tick();
   $('play').setAttribute('aria-pressed','true'); $('playLabel').textContent = '■ Stop'; $('log').innerHTML = ''; prevF = '';
 }
 function stop(){
   if(!playing) return;
-  playing = false; clearInterval(timer);
+  playing = false; clearInterval(timer); stopClock(); keepAlive(false);
   disposeGraph(G); G = null; uiQ = [];
   const now = ctx.currentTime;
   E.noise.gain.setTargetAtTime(0,now,.4);
@@ -2061,7 +2152,7 @@ function loadTape(n, keepTempo, keepMods){
   seed = n>>>0; song = makeSong(seed,mods); arrRng = mulberry32(seed ^ 0x9e3779b9); arrPlan = []; pa = null; tuneMul = Math.pow(2,song.tune/1200); showTraits();
   if(!keepTempo) bpm = song.bpm;
   $('title').textContent = song.title;
-  featured = null; lastSmp = null; paintFeat();   // a featured sample belongs to the tape it was picked on
+  featured = null; lastSmp = null; paintFeat(); if(bankState==='ready') drawPads(); else paintPads();   // a featured sample belongs to the tape it was picked on
   $('tapeNo').textContent = 'Tape '+codeOf(seed);
   $('code').value = codeOf(seed);
   $('tempo').value = bpm; showVals(); showMeta(); renderCues();
@@ -2152,7 +2243,7 @@ function paintPlan(bar){
   let h = '<thead><tr><th scope="col">From bar</th>';
   for(let i=0;i<cols;i++) h += '<th scope="col"'+at(i)+' class="'+pend(i).trim()+'"><button type="button" class="seek" aria-label="Go to bar '+(i*4+1)+'">'+(i*4+1)+'</button></th>';
   h += '</tr></thead><tbody><tr><th scope="row">Section</th>';
-  for(let i=0;i<cols;){ const a = sectionAt(i*4,true); let n = 1; while(i+n<cols && sectionAt((i+n)*4,true).si===a.si) n++; const nm = a.sec==='X' ? bridgeName(a.X) : a.sec==='A2' ? "A'" : a.sec==='I' ? 'intro' : a.sec==='O' ? 'outro' : a.sec==='E' ? 'end' : a.sec; h += '<td class="sec" data-bar="'+i*4+'" colspan="'+n+'" title="'+nm+'">'+nm+'</td>'; i += n; }
+  for(let i=0;i<cols;){ const a = sectionAt(i*4,true); let n = 1; while(i+n<cols && sectionAt((i+n)*4,true).si===a.si) n++; const nm = a.sec==='X' ? bridgeName(a.X) : a.sec==='BA' ? 'B into A' : a.sec==='A2' ? "A'" : a.sec==='I' ? 'intro' : a.sec==='O' ? 'outro' : a.sec==='E' ? 'end' : a.sec; h += '<td class="sec" data-bar="'+i*4+'" colspan="'+n+'" title="'+nm+'">'+nm+'</td>'; i += n; }
   h += '</tr>';
   const sts = Array.from({length:cols}, (x,i) => stateAt(i*4,true));
   for(const k of MUSIC){
@@ -2194,7 +2285,7 @@ function paintForm(bar){   // the whole song, section by section
 function logLine(text){ const box = $('log'), li = document.createElement('li'); li.textContent = text; if(box.prepend) box.prepend(li); while(box.children.length>14) box.lastChild.remove(); }
 function showIdle(){ lastBar = 0; prevF = ''; prevDl = 0; $('nowChord').innerHTML = progLine(song.chords,-1)+' <span class="muted">in A; '+progLine(song.chordsB,-1)+' in B</span>'; paintPlan(0); paintForm(0); }
 function onBar(e){   // one bar is now being heard: say so, and log what changed
-  const S = song, parts = [], secName = e.sec==='A2' ? "A'" : e.sec==='X' ? 'bridge, '+bridgeName(e.x) : e.sec==='I' ? 'intro' : e.sec==='O' ? 'outro' : e.sec, low = k => LNAME(k).toLowerCase();
+  const S = song, parts = [], secName = e.sec==='BA' ? 'B into A' : e.sec==='A2' ? "A'" : e.sec==='X' ? 'bridge, '+bridgeName(e.x) : e.sec==='I' ? 'intro' : e.sec==='O' ? 'outro' : e.sec, low = k => LNAME(k).toLowerCase();
   if(e.sb===0 && !e.end) parts.push(secName+' begins');
   const inn = MUSIC.filter(k => e.act[k] && !shown[k]).map(low), out = MUSIC.filter(k => !e.act[k] && shown[k]).map(low);
   if(inn.length) parts.push('in: '+inn.join(', '));
@@ -2229,7 +2320,7 @@ function drawVu(){   // the level each layer is really putting out: its peak ove
 function frame(now){
   requestAnimationFrame(frame);
   // UI events queued by the scheduler, shown when they are actually heard
-  if(playing && uiQ.length){ const ct = ctx.currentTime; while(uiQ.length && uiQ[0].t <= ct) onBar(uiQ.shift()); }
+  if(playing && uiQ.length){ const ct = ctx.currentTime-(ctx.outputLatency || 0); while(uiQ.length && uiQ[0].t <= ct) onBar(uiQ.shift()); }
   if(now-lastDraw < (still ? 400 : 66)) return;
   if(radio){ const left = playing && !ending ? Math.max(0,Math.ceil(radioAt-ctx.currentTime)) : -1, txt = left<0 ? '' : 'next tape in '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'); if($('radioLeft').textContent!==txt) $('radioLeft').textContent = txt; }
   lastDraw = now;
@@ -2301,6 +2392,14 @@ function boot(data){
   else if(m) loadTape(parseInt(m[1],36));
   else newTape();
   requestAnimationFrame(frame);
+  if(/[?&]diag\b/.test(location.search || '')){   // ?diag in the address: a line of numbers about how playback is going on this device
+    const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99;background:#000;color:#fff;font:12px monospace;padding:4px 6px';
+    document.body.appendChild(d);
+    let fr = 0, n = 0; const cnt = () => { fr++; requestAnimationFrame(cnt); }; cnt();
+    setInterval(() => { if(!ctx) return; const ps = ctx.playbackStats, fps = fr; fr = 0;
+      d.textContent = (LIGHT ? 'light' : 'full')+' · t '+ctx.currentTime.toFixed(1)+' '+ctx.state+(playing ? ' playing' : ' stopped')+' · bank '+bankState+' · fps '+fps+(document.hidden ? ' hidden' : '')+' · hush '+(hush ? (hush.paused ? 'paused' : 'on') : 'none')+' · '+'steps '+perf.steps+' late '+perf.late+' · longest stall '+perf.stall+' ms · ahead '+Math.round((.3+slack)*1000)+' ms · '+ctx.sampleRate+' Hz · buffer '+Math.round((ctx.baseLatency || 0)*1000)+' ms, out '+Math.round((ctx.outputLatency || 0)*1000)+' ms · clock '+(clock ? 'worker' : 'page')+(ps ? ' · underruns '+ps.underrunEvents+' ('+Math.round(ps.underrunDuration*1000)+' ms)' : '');
+      if(window.diagSend && n++%5===0) diagSend(d.textContent); },1000);
+  }
 }
 window.claude?.hot?.snapshot?.(() => ({seed, bpm, vals:{...vals}, enabled:{...enabled}, forced:{...forced}, radio, tapeKind, mods:{...mods}, ovr:{...ovr}}));
 if(window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data ?? {});
